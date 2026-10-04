@@ -84,7 +84,7 @@ describe('Client', () => {
     test('request rejects on server error envelope', async () => {
         const server = await Server.create({ id: socketPath, adapter: 'bun' });
         const peerReady = Promise.withResolvers<void>();
-        server.on('connection', (peer) => {
+        server.on('connection', () => {
             peerReady.resolve();
         });
 

@@ -8,7 +8,6 @@ import type { DecodedFrame } from '../../src/protocol/frame.ts';
 import { encodeEmit } from '../../src/protocol/envelope.ts';
 import { encodeFrame, zeroCorrelation } from '../../src/protocol/frame.ts';
 import { createBunTransportAdapter } from '../../src/transport/bun.ts';
-import type { TransportSocket } from '../../src/transport/adapter.ts';
 
 function tempSocketPath(): string {
     return join(tmpdir(), `libunix-transport-${crypto.randomUUID()}.sock`);

@@ -2,7 +2,6 @@ import { chmodSync, existsSync, unlinkSync } from 'node:fs';
 import type { TransportAdapter, TransportListenHandle } from '../transport/adapter.ts';
 import type { ServerOptions } from '../types.ts';
 import { resolveSocketPath } from '../utils/path.ts';
-import { LibunixError } from '../utils/errors.ts';
 import { registerLifecycle, unregisterLifecycle } from '../utils/lifecycle.ts';
 import { prepareSocketPath } from './socket-hygiene.ts';
 import { createTransportAdapter } from './transport-factory.ts';

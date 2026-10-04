@@ -4,14 +4,12 @@
   "workspaces": {
     "": {
       "name": "libunix",
-      "dependencies": {
-        "zod": "^4.6.5",
-      },
       "devDependencies": {
         "@types/bun": "latest",
         "prettier": "^3",
         "tsdown": "^0.22.1",
         "typescript": "^6.0.3",
+        "zod": "^4.6.5",
       },
     },
   },

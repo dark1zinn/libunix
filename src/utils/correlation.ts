@@ -2,13 +2,6 @@ import { CORRELATION_ID_SIZE } from '../protocol/constants.ts';
 
 let sequence = 0n;
 
-function writeUint64Be(view: DataView, offset: number, value: bigint): void {
-    const hi = Number((value >> 32n) & 0xffff_ffffn);
-    const lo = Number(value & 0xffff_ffffn);
-    view.setUint32(offset, hi, false);
-    view.setUint32(offset + 4, lo, false);
-}
-
 /** 16-byte correlation id: timestamp + counter + 8 random bytes (crypto). */
 export function nextCorrelationId(): Uint8Array {
     const id = new Uint8Array(CORRELATION_ID_SIZE);

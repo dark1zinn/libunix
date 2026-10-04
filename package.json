@@ -1,9 +1,39 @@
 {
     "name": "libunix",
-    "author": "dark1zinn",
-    "license": "MIT",
     "version": "0.1.3",
+    "author": "dark1zinn",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/dark1zinn/libunix.git"
+    },
+    "main": "./dist/index.mjs",
+    "devDependencies": {
+        "@types/bun": "latest",
+        "prettier": "^3",
+        "tsdown": "^0.22.1",
+        "typescript": "^6.0.3",
+        "zod": "^4.6.5"
+    },
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.mts",
+            "import": "./dist/index.mjs",
+            "default": "./dist/index.mjs"
+        }
+    },
+    "bugs": {
+        "url": "https://github.com/dark1zinn/libunix/issues"
+    },
     "description": "An abstraction-layer library for Unix domain socket (UDS) IPC on Bun and Node.js.",
+    "engines": {
+        "bun": ">=1.1.0"
+    },
+    "files": [
+        "dist",
+        "README.md",
+        "LICENSE"
+    ],
+    "homepage": "https://github.com/dark1zinn/libunix",
     "keywords": [
         "unix",
         "domain",
@@ -14,40 +44,11 @@
         "network",
         "communication"
     ],
-    "homepage": "https://github.com/dark1zinn/libunix",
-    "repository": {
-        "type": "git",
-        "url": "git+https://github.com/dark1zinn/libunix.git"
-    },
-    "bugs": {
-        "url": "https://github.com/dark1zinn/libunix/issues"
-    },
-    "type": "module",
-    "sideEffects": false,
-    "engines": {
-        "bun": ">=1.1.0"
-    },
+    "license": "MIT",
     "os": [
         "linux",
         "darwin"
     ],
-    "files": [
-        "dist",
-        "README.md",
-        "LICENSE"
-    ],
-    "main": "./dist/index.mjs",
-    "types": "./dist/index.d.mts",
-    "exports": {
-        ".": {
-            "types": "./dist/index.d.mts",
-            "import": "./dist/index.mjs",
-            "default": "./dist/index.mjs"
-        }
-    },
-    "dependencies": {
-        "zod": "^4.6.5"
-    },
     "scripts": {
         "build": "tsdown",
         "test": "bun test",
@@ -62,10 +63,7 @@
         "format:check": "prettier --check .",
         "prepublishOnly": "bun run format:check && bun test && bun run build"
     },
-    "devDependencies": {
-        "@types/bun": "latest",
-        "prettier": "^3",
-        "tsdown": "^0.22.1",
-        "typescript": "^6.0.3"
-    }
+    "sideEffects": false,
+    "type": "module",
+    "types": "./dist/index.d.mts"
 }

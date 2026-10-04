@@ -2,7 +2,6 @@ import { StreamAccumulator } from '../protocol/accumulator.ts';
 import { MessageType } from '../protocol/constants.ts';
 import {
     decodeEnvelope,
-    decodeEnvelopeOptionsFromConnection,
     encodeEmit,
     encodeError,
     encodeSuccess,
