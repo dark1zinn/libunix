@@ -113,8 +113,17 @@ describe('integration: full stack', () => {
         await server.close();
     });
 
+    test('refuses to delete a regular file at the socket path', async () => {
+        writeFileSync(socketPath, 'precious');
+        await expect(Server.create({ id: socketPath, adapter: 'bun' })).rejects.toThrow();
+        expect(existsSync(socketPath)).toBe(true);
+        unlinkSync(socketPath);
+    });
+
     test('removes stale non-listening socket file on Server.create', async () => {
-        writeFileSync(socketPath, '');
+        // bind a real unix socket in a short-lived process so a stale socket inode remains
+        Bun.spawnSync(['python3', '-c', 'import socket,sys;s=socket.socket(socket.AF_UNIX);s.bind(sys.argv[1])', socketPath]);
+        expect(existsSync(socketPath)).toBe(true);
         expect(existsSync(socketPath)).toBe(true);
 
         const server = await Server.create({ id: socketPath, adapter: 'bun' });

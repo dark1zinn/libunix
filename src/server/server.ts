@@ -89,7 +89,7 @@ export class Server<IncomingEvents extends Record<string, unknown> = Record<stri
             try {
                 unlinkSync(this.socketPath);
             } catch {
-                // best-effort unlink
+                // best-effort cleanup on close: the file may already be gone or not ours to remove
             }
         }
     }
@@ -99,7 +99,11 @@ export class Server<IncomingEvents extends Record<string, unknown> = Record<stri
     }
 
     private start(): void {
-        this.listener = this.transport.listen(this.socketPath, {
+        // Restrict permissions at creation time so the socket is never briefly world-accessible.
+        const mode = this.options.chmod ?? 0o600;
+        const previousUmask = process.umask(~mode & 0o777);
+        try {
+          this.listener = this.transport.listen(this.socketPath, {
             onOpen: (socket) => {
                 const peer = new RemotePeer<IncomingEvents>(
                     socket,
@@ -124,9 +128,12 @@ export class Server<IncomingEvents extends Record<string, unknown> = Record<stri
                 this.peers.delete(socket.handleId);
             },
         });
+        } finally {
+            process.umask(previousUmask);
+        }
 
         if (existsSync(this.socketPath)) {
-            chmodSync(this.socketPath, this.options.chmod ?? 0o600);
+            chmodSync(this.socketPath, mode);
         }
     }
 

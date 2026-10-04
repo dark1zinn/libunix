@@ -17,40 +17,67 @@ function peekBodyLength(buffer: Uint8Array): number {
  * Throws {@link FrameError} on invalid length prefix; caller should drop the connection.
  */
 export class StreamAccumulator {
-    private buffer: Uint8Array = new Uint8Array(0);
+    private chunks: Uint8Array[] = [];
+    private total = 0;
 
     bufferedByteCount(): number {
-        return this.buffer.length;
+        return this.total;
     }
 
     reset(): void {
-        this.buffer = new Uint8Array(0);
+        this.chunks = [];
+        this.total = 0;
+    }
+
+    /** Copy exactly `n` bytes off the front of the queue without merging everything. */
+    private take(n: number): Uint8Array {
+        const out = new Uint8Array(n);
+        let filled = 0;
+        while (filled < n) {
+            const head = this.chunks[0]!;
+            const need = n - filled;
+            if (head.length <= need) {
+                out.set(head, filled);
+                filled += head.length;
+                this.chunks.shift();
+            } else {
+                out.set(head.subarray(0, need), filled);
+                this.chunks[0] = head.subarray(need);
+                filled += need;
+            }
+        }
+        this.total -= n;
+        return out;
+    }
+
+    private peekPrefix(): Uint8Array {
+        const out = new Uint8Array(LENGTH_PREFIX_SIZE);
+        let filled = 0;
+        for (const c of this.chunks) {
+            const n = Math.min(c.length, LENGTH_PREFIX_SIZE - filled);
+            out.set(c.subarray(0, n), filled);
+            filled += n;
+            if (filled === LENGTH_PREFIX_SIZE) break;
+        }
+        return out;
     }
 
     append(chunk: Uint8Array): DecodedFrame[] {
         if (chunk.length === 0) {
             return [];
         }
-
-        const merged = new Uint8Array(this.buffer.length + chunk.length);
-        merged.set(this.buffer);
-        merged.set(chunk, this.buffer.length);
-        this.buffer = merged;
+        this.chunks.push(chunk);
+        this.total += chunk.length;
 
         const frames: DecodedFrame[] = [];
-
-        while (this.buffer.length >= LENGTH_PREFIX_SIZE) {
-            const bodyLength = peekBodyLength(this.buffer);
+        while (this.total >= LENGTH_PREFIX_SIZE) {
+            const bodyLength = peekBodyLength(this.peekPrefix());
             const frameSize = LENGTH_PREFIX_SIZE + bodyLength;
-            if (this.buffer.length < frameSize) {
+            if (this.total < frameSize) {
                 break;
             }
-
-            const frameBytes = this.buffer.slice(0, frameSize);
-            frames.push(decodeFrame(frameBytes));
-            this.buffer = this.buffer.slice(frameSize);
+            frames.push(decodeFrame(this.take(frameSize)));
         }
-
         return frames;
     }
 }

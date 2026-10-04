@@ -9,14 +9,15 @@ function writeUint64Be(view: DataView, offset: number, value: bigint): void {
     view.setUint32(offset + 4, lo, false);
 }
 
-/** 16-byte correlation: 8-byte BE timestamp (ms) + 8-byte BE sequence. */
+/** 16-byte correlation id: timestamp + counter + 8 random bytes (crypto). */
 export function nextCorrelationId(): Uint8Array {
     const id = new Uint8Array(CORRELATION_ID_SIZE);
     const view = new DataView(id.buffer, id.byteOffset, id.byteLength);
-    const timestamp = BigInt(Date.now());
-    sequence += 1n;
-    writeUint64Be(view, 0, timestamp);
-    writeUint64Be(view, 8, sequence);
+    // 4-byte BE seconds-ish timestamp, 4-byte counter, 8 random bytes: unique and unpredictable.
+    sequence = (sequence + 1n) & 0xffff_ffffn;
+    view.setUint32(0, Math.floor(Date.now() / 1000) >>> 0, false);
+    view.setUint32(4, Number(sequence), false);
+    crypto.getRandomValues(id.subarray(8));
     return id;
 }
 
