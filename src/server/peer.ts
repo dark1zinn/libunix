@@ -17,6 +17,7 @@ export class RemotePeer<IncomingEvents extends Record<string, unknown>> {
     readonly id: string;
     private readonly accumulator = new StreamAccumulator();
     private readonly messageHandlers = new Map<string, MessageHandler<unknown>>();
+    private inFlight = 0;
     private readonly requestHandlers = new Map<string, RequestHandler<unknown, unknown>>();
 
     constructor(
@@ -24,6 +25,7 @@ export class RemotePeer<IncomingEvents extends Record<string, unknown>> {
         private readonly transport: TransportAdapter,
         private readonly onProtocolError: (error: Error) => void,
         private readonly decodeEnvelopeOptions?: DecodeEnvelopeOptions,
+        private readonly maxConcurrentRequests: number = 64,
     ) {
         this.id = socket.handleId;
     }
@@ -91,6 +93,11 @@ export class RemotePeer<IncomingEvents extends Record<string, unknown>> {
                 });
                 return;
             }
+            if (this.inFlight >= this.maxConcurrentRequests) {
+                this.replyError(frame, { code: 'BUSY', message: 'Too many concurrent requests' });
+                return;
+            }
+            this.inFlight++;
             try {
                 const result = await handler(envelope.data);
                 this.replySuccess(frame, result);
@@ -100,6 +107,8 @@ export class RemotePeer<IncomingEvents extends Record<string, unknown>> {
                     code: 'HANDLER_THROW',
                     message,
                 });
+            } finally {
+                this.inFlight--;
             }
         }
     }

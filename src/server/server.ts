@@ -110,6 +110,7 @@ export class Server<IncomingEvents extends Record<string, unknown> = Record<stri
                     this.transport,
                     (error) => this.emitError(error),
                     decodeEnvelopeOptionsFromConnection(this.options),
+                    this.options.maxConcurrentRequests,
                 );
                 this.peers.set(socket.handleId, peer);
                 for (const handler of this.connectionHandlers) {

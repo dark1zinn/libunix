@@ -12,6 +12,8 @@ export interface ConnectionOptions {
 
 export interface ServerOptions extends ConnectionOptions {
     chmod?: number;
+    /** Max in-flight request handlers per peer (default: 64). Extra requests get a BUSY error. */
+    maxConcurrentRequests?: number;
 }
 
 export interface ClientOptions extends ConnectionOptions {

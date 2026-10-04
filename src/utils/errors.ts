@@ -4,6 +4,7 @@ export type LibunixErrorCode =
     | 'CONNECTION_LOST'
     | 'HANDLER_THROW'
     | 'NO_HANDLER'
+    | 'BUSY'
     | 'UNSUPPORTED_ENVELOPE_VERSION'
     | 'INVALID_PATH'
     | 'PROTOCOL_ERROR';
