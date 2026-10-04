@@ -8,7 +8,7 @@ import {
 } from '../protocol/envelope.ts';
 import { encodeFrame, type DecodedFrame, zeroCorrelation } from '../protocol/frame.ts';
 import type { TransportAdapter, TransportSocket } from '../transport/adapter.ts';
-import type { ClientOptions, MessageHandler } from '../types.ts';
+import type { ClientOptions, MessageHandler, PayloadSchema } from '../types.ts';
 import { correlationIdToKey, nextCorrelationId } from '../utils/correlation.ts';
 import { LibunixError, isLibunixError } from '../utils/errors.ts';
 import { registerLifecycle, unregisterLifecycle } from '../utils/lifecycle.ts';
@@ -19,7 +19,7 @@ import { DEFAULT_REQUEST_TIMEOUT_MS, PendingRequestRegistry } from './pending.ts
 
 export class Client<OutgoingEvents extends Record<string, unknown> = Record<string, unknown>> {
     private readonly accumulator = new StreamAccumulator();
-    private readonly pending = new PendingRequestRegistry();
+    private readonly pending: PendingRequestRegistry;
     private readonly messageHandlers = new Map<string, MessageHandler<unknown>>();
 
     private socket: TransportSocket | undefined;
@@ -34,6 +34,7 @@ export class Client<OutgoingEvents extends Record<string, unknown> = Record<stri
         private readonly socketPath: string,
         private readonly transport: TransportAdapter,
     ) {
+        this.pending = new PendingRequestRegistry(options.maxPendingRequests);
         this.decodeEnvelopeOptions = decodeEnvelopeOptionsFromConnection(options);
     }
 
@@ -48,8 +49,21 @@ export class Client<OutgoingEvents extends Record<string, unknown> = Record<stri
         return client;
     }
 
-    on(event: string, handler: MessageHandler): void {
-        this.messageHandlers.set(event, handler as MessageHandler<unknown>);
+    on<T = unknown>(event: string, handler: MessageHandler<T>, schema?: PayloadSchema<T>): void {
+        if (!schema) {
+            this.messageHandlers.set(event, handler as MessageHandler<unknown>);
+            return;
+        }
+        this.messageHandlers.set(event, (data) => {
+            const result = schema.safeParse(data);
+            if (!result.success) {
+                this.reportError(
+                    new LibunixError('INVALID_PAYLOAD', `Invalid payload for "${event}": ${result.error.message}`),
+                );
+                return;
+            }
+            return handler(result.data);
+        });
     }
 
     async emit<K extends keyof OutgoingEvents>(event: K, data: OutgoingEvents[K]): Promise<void> {
@@ -136,8 +150,14 @@ export class Client<OutgoingEvents extends Record<string, unknown> = Record<stri
             }
             try {
                 await handler(envelope.data);
-            } catch {
-                // v1: no client-side error channel for handler failures
+            } catch (error) {
+                this.reportError(
+                    new LibunixError(
+                        'HANDLER_THROW',
+                        `Handler for "${envelope.event}" threw: ${error instanceof Error ? error.message : String(error)}`,
+                        { cause: error },
+                    ),
+                );
             }
             return;
         }
@@ -154,6 +174,14 @@ export class Client<OutgoingEvents extends Record<string, unknown> = Record<stri
                 key,
                 new LibunixError(normalizeErrorCode(envelope.error.code), envelope.error.message),
             );
+        }
+    }
+
+    private reportError(error: Error): void {
+        try {
+            this.options.onError?.(error);
+        } catch {
+            // a throwing onError must not break dispatch
         }
     }
 
@@ -186,6 +214,8 @@ function normalizeErrorCode(code: string): LibunixError['code'] {
         'CONNECTION_LOST',
         'EADDRINUSE',
         'INVALID_PATH',
+        'BUSY',
+        'INVALID_PAYLOAD',
     ];
     if (allowed.includes(code as LibunixError['code'])) {
         return code as LibunixError['code'];

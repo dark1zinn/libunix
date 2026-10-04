@@ -7,11 +7,17 @@ type PendingEntry = {
 };
 
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+export const DEFAULT_MAX_PENDING_REQUESTS = 1024;
 
 export class PendingRequestRegistry {
     private readonly pending = new Map<string, PendingEntry>();
 
+    constructor(private readonly maxPending: number = DEFAULT_MAX_PENDING_REQUESTS) {}
+
     register(correlationKey: string, timeoutMs: number): Promise<unknown> {
+        if (this.pending.size >= this.maxPending) {
+            return Promise.reject(new LibunixError('BUSY', 'Too many pending requests'));
+        }
         if (this.pending.has(correlationKey)) {
             return Promise.reject(new LibunixError('PROTOCOL_ERROR', 'Duplicate correlation id'));
         }

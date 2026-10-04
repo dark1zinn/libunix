@@ -84,11 +84,15 @@ export class Server<IncomingEvents extends Record<string, unknown> = Record<stri
     }
 
     private unlinkSocketFile(): void {
-        if (existsSync(this.socketPath)) {
-            try {
-                unlinkSync(this.socketPath);
-            } catch {
-                // best-effort cleanup on close: the file may already be gone or not ours to remove
+        try {
+            unlinkSync(this.socketPath);
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+                return;
+            }
+            const err = error instanceof Error ? error : new Error(String(error));
+            for (const handler of this.errorHandlers) {
+                handler(err);
             }
         }
     }

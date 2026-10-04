@@ -17,6 +17,10 @@ export interface ServerOptions extends ConnectionOptions {
 }
 
 export interface ClientOptions extends ConnectionOptions {
+    /** Called when an emit handler throws or an emitted payload fails schema validation. */
+    onError?: (error: Error) => void;
+    /** Max in-flight requests tracked by the client (default: 1024). Extra requests reject with BUSY. */
+    maxPendingRequests?: number;
     reconnect?: {
         attempts: number;
         backoff: 'fixed' | 'exponential';

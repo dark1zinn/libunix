@@ -13,8 +13,8 @@ export type LibunixErrorCode =
 export class LibunixError extends Error {
     readonly code: LibunixErrorCode;
 
-    constructor(code: LibunixErrorCode, message: string) {
-        super(message);
+    constructor(code: LibunixErrorCode, message: string, options?: { cause?: unknown }) {
+        super(message, options);
         this.name = 'LibunixError';
         this.code = code;
     }

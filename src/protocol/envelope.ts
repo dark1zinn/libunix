@@ -36,8 +36,8 @@ export interface DecodeEnvelopeOptions {
 }
 
 export class EnvelopeError extends Error {
-    constructor(message: string) {
-        super(message);
+    constructor(message: string, options?: { cause?: unknown }) {
+        super(message, options);
         this.name = 'EnvelopeError';
     }
 }
@@ -65,8 +65,8 @@ function parseJsonRecord(
     let parsed: unknown;
     try {
         parsed = parseJsonSafe(textDecoder.decode(bytes));
-    } catch {
-        throw new EnvelopeError('Invalid JSON in envelope payload');
+    } catch (cause) {
+        throw new EnvelopeError('Invalid JSON in envelope payload', { cause });
     }
 
     if (options?.strictEnvelope) {
