@@ -11,12 +11,14 @@ import {
 } from '../protocol/envelope.ts';
 import { encodeFrame, type DecodedFrame, zeroCorrelation } from '../protocol/frame.ts';
 import type { TransportAdapter, TransportSocket } from '../transport/adapter.ts';
-import type { MessageHandler, RequestHandler } from '../types.ts';
+import type { MessageHandler, PayloadSchema, RequestHandler } from '../types.ts';
 
 export class RemotePeer<IncomingEvents extends Record<string, unknown>> {
     readonly id: string;
     private readonly accumulator = new StreamAccumulator();
     private readonly messageHandlers = new Map<string, MessageHandler<unknown>>();
+    private readonly messageSchemas = new Map<string, PayloadSchema>();
+    private readonly requestSchemas = new Map<string, PayloadSchema>();
     private inFlight = 0;
     private readonly requestHandlers = new Map<string, RequestHandler<unknown, unknown>>();
 
@@ -30,14 +32,17 @@ export class RemotePeer<IncomingEvents extends Record<string, unknown>> {
         this.id = socket.handleId;
     }
 
-    on<K extends keyof IncomingEvents>(event: K, handler: MessageHandler<IncomingEvents[K]>): void {
+    on<K extends keyof IncomingEvents>(event: K, handler: MessageHandler<IncomingEvents[K]>, schema?: PayloadSchema): void {
+        if (schema) this.messageSchemas.set(event as string, schema);
         this.messageHandlers.set(event as string, handler as MessageHandler<unknown>);
     }
 
     onRequest<K extends keyof IncomingEvents, R>(
         event: K,
         handler: RequestHandler<IncomingEvents[K], R>,
+        schema?: PayloadSchema,
     ): void {
+        if (schema) this.requestSchemas.set(event as string, schema);
         this.requestHandlers.set(event as string, handler as RequestHandler<unknown, unknown>);
     }
 
@@ -76,8 +81,18 @@ export class RemotePeer<IncomingEvents extends Record<string, unknown>> {
             if (!handler) {
                 return;
             }
+            let data = envelope.data;
+            const ms = this.messageSchemas.get(envelope.event);
+            if (ms) {
+                const r = ms.safeParse(data);
+                if (!r.success) {
+                    this.onProtocolError(new Error(`Invalid payload for "${envelope.event}": ${r.error.message}`));
+                    return;
+                }
+                data = r.data;
+            }
             try {
-                await handler(envelope.data);
+                await handler(data);
             } catch (error) {
                 this.onProtocolError(error instanceof Error ? error : new Error(String(error)));
             }
@@ -97,9 +112,19 @@ export class RemotePeer<IncomingEvents extends Record<string, unknown>> {
                 this.replyError(frame, { code: 'BUSY', message: 'Too many concurrent requests' });
                 return;
             }
+            let data = envelope.data;
+            const rs = this.requestSchemas.get(envelope.event);
+            if (rs) {
+                const r = rs.safeParse(data);
+                if (!r.success) {
+                    this.replyError(frame, { code: 'INVALID_PAYLOAD', message: r.error.message });
+                    return;
+                }
+                data = r.data;
+            }
             this.inFlight++;
             try {
-                const result = await handler(envelope.data);
+                const result = await handler(data);
                 this.replySuccess(frame, result);
             } catch (error) {
                 const message = error instanceof Error ? error.message : 'Handler threw an error';

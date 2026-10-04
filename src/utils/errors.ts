@@ -5,6 +5,7 @@ export type LibunixErrorCode =
     | 'HANDLER_THROW'
     | 'NO_HANDLER'
     | 'BUSY'
+    | 'INVALID_PAYLOAD'
     | 'UNSUPPORTED_ENVELOPE_VERSION'
     | 'INVALID_PATH'
     | 'PROTOCOL_ERROR';

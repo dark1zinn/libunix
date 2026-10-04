@@ -26,3 +26,8 @@ export interface ClientOptions extends ConnectionOptions {
 
 export type MessageHandler<T = unknown> = (data: T) => void | Promise<void>;
 export type RequestHandler<T = unknown, R = unknown> = (data: T) => R | Promise<R>;
+
+/** Structural subset of a zod schema (zod v3/v4 compatible), so zod stays an optional dependency. */
+export interface PayloadSchema<T = unknown> {
+    safeParse(data: unknown): { success: true; data: T } | { success: false; error: { message: string } };
+}

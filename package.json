@@ -45,7 +45,9 @@
             "default": "./dist/index.mjs"
         }
     },
-    "dependencies": {},
+    "dependencies": {
+        "zod": "^4.6.5"
+    },
     "scripts": {
         "build": "tsdown",
         "test": "bun test",
