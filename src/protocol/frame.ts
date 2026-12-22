@@ -38,6 +38,20 @@ export function validateBodyLength(bodyLength: number): void {
     }
 }
 
+/** Smallest accepted `maxFrameBytes`: leaves room for error replies. */
+const MIN_FRAME_CAP = 1024;
+
+export function assertMaxFrameBytes(value: number | undefined): void {
+    if (value === undefined) {
+        return;
+    }
+    if (!Number.isInteger(value) || value < MIN_FRAME_CAP || value > MAX_FRAME_SIZE) {
+        throw new RangeError(
+            `maxFrameBytes must be an integer from ${MIN_FRAME_CAP} to ${MAX_FRAME_SIZE}, got ${value}`,
+        );
+    }
+}
+
 export function readBodyLengthPrefix(buffer: Uint8Array): number {
     if (buffer.length < LENGTH_PREFIX_SIZE) {
         throw new FrameError('Buffer too short for length prefix');
@@ -78,14 +92,19 @@ export function encodeFrame(
     type: MessageTypeValue,
     correlationId: Uint8Array,
     payload: Uint8Array,
+    maxFrameBytes: number = MAX_FRAME_SIZE,
 ): Uint8Array {
     assertCorrelationId(correlationId);
     assertEmitCorrelation(type, correlationId);
 
     const bodyLength = 1 + CORRELATION_ID_SIZE + payload.length;
     validateBodyLength(bodyLength);
+    const frameSize = LENGTH_PREFIX_SIZE + bodyLength;
+    if (frameSize > maxFrameBytes) {
+        throw new FrameError(`Frame size ${frameSize} exceeds maxFrameBytes (${maxFrameBytes})`);
+    }
 
-    const frame = new Uint8Array(LENGTH_PREFIX_SIZE + bodyLength);
+    const frame = new Uint8Array(frameSize);
     const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
     view.setUint32(0, bodyLength, false);
     frame[FRAME_TYPE_OFFSET] = type;

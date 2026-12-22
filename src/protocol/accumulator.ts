@@ -1,13 +1,13 @@
 import { LENGTH_PREFIX_SIZE, MAX_FRAME_SIZE } from './constants.ts';
 import { decodeFrame, FrameError, type DecodedFrame, validateBodyLength } from './frame.ts';
 
-function peekBodyLength(buffer: Uint8Array): number {
+function peekBodyLength(buffer: Uint8Array, maxFrameBytes: number): number {
     const view = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
     const bodyLength = view.getUint32(0, false);
     validateBodyLength(bodyLength);
     const frameSize = LENGTH_PREFIX_SIZE + bodyLength;
-    if (frameSize > MAX_FRAME_SIZE) {
-        throw new FrameError(`Frame size ${frameSize} exceeds MAX_FRAME_SIZE`);
+    if (frameSize > maxFrameBytes) {
+        throw new FrameError(`Frame size ${frameSize} exceeds maxFrameBytes (${maxFrameBytes})`);
     }
     return bodyLength;
 }
@@ -19,6 +19,8 @@ function peekBodyLength(buffer: Uint8Array): number {
 export class StreamAccumulator {
     private chunks: Uint8Array[] = [];
     private total = 0;
+
+    constructor(private readonly maxFrameBytes: number = MAX_FRAME_SIZE) {}
 
     bufferedByteCount(): number {
         return this.total;
@@ -71,7 +73,7 @@ export class StreamAccumulator {
 
         const frames: DecodedFrame[] = [];
         while (this.total >= LENGTH_PREFIX_SIZE) {
-            const bodyLength = peekBodyLength(this.peekPrefix());
+            const bodyLength = peekBodyLength(this.peekPrefix(), this.maxFrameBytes);
             const frameSize = LENGTH_PREFIX_SIZE + bodyLength;
             if (this.total < frameSize) {
                 break;

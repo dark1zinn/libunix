@@ -147,7 +147,7 @@ export function encodeRequest(event: string, data: unknown): Uint8Array {
 }
 
 export function encodeSuccess(result: unknown): Uint8Array {
-    const envelope: SuccessEnvelope = { v: ENVELOPE_VERSION, d: result };
+    const envelope: SuccessEnvelope = { v: ENVELOPE_VERSION, d: result ?? null };
     return toPayloadJson(envelope);
 }
 
@@ -175,10 +175,7 @@ export function decodeEnvelope(
             if ('e' in obj) {
                 throw new EnvelopeError('RESPONSE_SUCCESS must not include field "e"');
             }
-            if (!('d' in obj)) {
-                throw new EnvelopeError('RESPONSE_SUCCESS requires field "d"');
-            }
-            return { kind: 'success', data: obj['d'] };
+            return { kind: 'success', data: readData(obj) };
         }
         case MessageType.ResponseError: {
             if ('e' in obj) {
