@@ -33,7 +33,7 @@
 
 - **Filesystem-bound UDS paths only** (§4.1). Linux abstract namespace sockets are deferred.
 - **Bun adapter** (default on Bun) and **Node adapter** (`adapter: 'node'` or auto-detect when Bun is absent) via `createTransportAdapter`.
-- **Client → server** `request()` / `emit()` only; **no** `RemotePeer.request()` (server-initiated RPC) in v1.
+- `request()` / `emit()` in **both directions**; `Server.broadcast()` for one-way fan-out.
 
 ---
 
@@ -99,7 +99,7 @@ Payload bytes are **UTF-8 JSON**. The wire frame supplies message type and corre
 
 **Fields:**
 
-- `v` (number, required): Envelope version. **Only `1` is supported in v1.** Unknown `v` on an inbound `REQUEST` should yield `RESPONSE_ERROR` with `code: "UNSUPPORTED_ENVELOPE_VERSION"`.
+- `v` (number, required): Envelope version. **Only `1` is supported in v1.** An envelope that cannot be decoded, including one with an unknown `v`, closes the connection on either side.
 - `e` (string, required on emit/request): Event channel name (e.g. `"system:ping"`). Must match a registered handler key.
 - `d` (any JSON value or `null`): Event argument. Use `"d":null` when there is no argument (e.g. `request("system:ping")`).
 - `err` (object, required on `RESPONSE_ERROR` only):
@@ -166,18 +166,29 @@ export interface ConnectionOptions {
     strictEnvelope?: boolean;
     maxEnvelopeBytes?: number;
     maxEnvelopeDepth?: number;
+    maxFrameBytes?: number; // both directions, up to MAX_FRAME_SIZE
+    maxConcurrentRequests?: number;
+    maxPendingRequests?: number;
+    handleSignals?: boolean | { swallow?: boolean }; // §4.2
 }
 
 export interface ServerOptions extends ConnectionOptions {
     chmod?: number; // File permissions safety layer (e.g., 0o600)
+    mkdirParent?: boolean | { mode?: number };
+    lockfile?: boolean;
 }
 
 export interface ClientOptions extends ConnectionOptions {
-    reconnect?: {
-        attempts: number;
-        backoff: 'fixed' | 'exponential';
-        initialDelay: number;
-    };
+    onError?: (error: Error) => void;
+    onConnect?: (session: ClientSession) => void | Promise<unknown>; // every (re)connect
+    reconnect?:
+        | boolean
+        | {
+              delayMs?: number;
+              backoff?: 'fixed' | 'exponential';
+              maxDelayMs?: number;
+              attempts?: number; // retries of the first connect only
+          };
 }
 
 export type MessageHandler<T = any> = (data: T) => void | Promise<void>;
@@ -263,7 +274,7 @@ export class Client<OutgoingEvents extends Record<string, any> = any> {
 
 **Path resolution (`resolveSocketPath(id)`):**
 
-1. If `id` contains `/` or ends with `.sock` → `path.resolve(id)` (absolute or relative filesystem path). Parent directory must already exist (no auto-mkdir in v1).
+1. If `id` contains `/` or ends with `.sock` → `path.resolve(id)` (absolute or relative filesystem path). Parent directory must already exist unless `mkdirParent` is set.
 2. Else → `path.join(os.tmpdir(), `${sanitize(id)}.sock`)` using `node:os` `tmpdir()` (honors `TMPDIR`).
 3. Reject unsafe or overlong `id` / paths at `Server.create()` / `Client.connect()`.
 
@@ -282,7 +293,8 @@ When `Server.create()` is executed, the internal runtime coordinator MUST proces
 To minimize orphaned operating system handles, use a **single ref-counted lifecycle registry** (`src/utils/lifecycle.ts`) shared by all `Server` / `Client` instances:
 
 - Register **one** set of `process` listeners (`SIGINT`, `SIGTERM`) on first instance; increment ref count per instance, decrement on `close()` / `disconnect()`.
-- On signal: run async `close()` / `disconnect()` for all registered instances (best-effort `Promise.all`).
+- On signal: run async `close()` / `disconnect()` for all registered instances, then re-raise the signal if libunix is its only listener, so that the process ends.
+- `handleSignals: { swallow: true }` keeps the process running after closing; `handleSignals: false` installs no signal listener for that instance.
 - Remove listeners when ref count reaches zero.
 - **`process.on('exit')`:** only synchronous cleanup (e.g. `unlinkSync`); do not rely on `await` during `exit`.
 - **`[Symbol.dispose]()`:** sync best-effort teardown (fire-and-forget); prefer `await close()` for full hygiene.
@@ -308,11 +320,11 @@ Concurrent `write()` calls on one stream interleave bytes and corrupt frames. Ev
 - `enqueue(socket, Uint8Array)` appends to a per-socket FIFO.
 - A single in-flight write drains the queue; when complete, start the next chunk.
 - All `emit` / `request` / response encoding paths go through the queue, never raw adapter `write` from multiple call sites without serialization.
-- v1 backpressure: if write fails with `EAGAIN`, retry or queue (full pause/resume is a patch backlog item).
+- Backpressure: bytes the socket does not accept stay queued, and sending resumes on the socket's `drain` event. Closing flushes the queue first, for at most one second.
 
 ### 4.5 Client Pending Request Registry
 
-`Client.request()` (`src/client/pending.ts`) maintains `Map<string, PendingEntry>` keyed by **hex-encoded 16-byte correlation id** (or equivalent stable string key):
+`Client.request()` and `RemotePeer.request()` (`src/connection/pending.ts`) maintain `Map<string, PendingEntry>` keyed by **hex-encoded 16-byte correlation id** (or equivalent stable string key):
 
 - On `request`: generate correlation (§2.2), store `{ resolve, reject, timer }`, send `REQUEST` frame.
 - On `RESPONSE_SUCCESS`: decode `d`, `resolve`, delete entry, clear timer.
@@ -413,12 +425,15 @@ src/
     send-queue.ts          # §4.4 serialized writes
   server/
     server.ts              # Server.create, close
-    peer.ts                # RemotePeer handlers + emit
-    socket-hygiene.ts      # §4.1 resolve path, probe, unlink, chmod
-  client/
-    client.ts              # connect, emit, request, disconnect, on
+    peer.ts                # RemotePeer: one connected client
+    socket-hygiene.ts      # §4.1 parent directory, probe, unlink
+    startup-lock.ts        # optional lock around probe, unlink, listen
+  connection/
+    channel.ts             # messaging over one socket, shared by RemotePeer and Client
     pending.ts             # §4.5 correlation map + timeouts
-    reconnect.ts           # fixed | exponential backoff
+  client/
+    client.ts              # connect, reconnect, emit, request, disconnect, on
+    reconnect.ts           # retry policy, fixed | exponential backoff
   utils/
     path.ts                # resolveSocketPath
     correlation.ts         # nextCorrelationId() -> 16 bytes
@@ -437,13 +452,13 @@ test/                      # mirrors protocol/, server/, client/ (Phase 5)
 | Linux abstract namespace UDS                 | Deferred (opt-in future `namespace: 'abstract'`) |
 | `NodeTransportAdapter`                       | Shipped (`src/transport/node.ts`)                |
 | Deno `TransportAdapter`                      | Deferred                                         |
-| `RemotePeer.request()` (server → client RPC) | Out of v1                                        |
-| Broadcast / multi-peer fan-out helper        | Out of v1                                        |
+| `RemotePeer.request()` (server → client RPC) | Shipped in 0.2.0                                 |
+| Broadcast / multi-peer fan-out helper        | Shipped in 0.2.0 (`Server.broadcast()`)          |
 | npm runtime dependencies                     | Forbidden in v1 (§1.1)                           |
 | Wire protocol version byte                   | Deferred (patch backlog)                         |
 | MessagePack / binary envelope mode           | Deferred                                         |
 
-Hardening items (duplicate response, jitter on reconnect, lockfile for `/tmp` races, etc.) live in the execution plan **patch** backlog—not v1 blockers.
+Hardening items (duplicate response, jitter on reconnect, etc.) live in the execution plan **patch** backlog—not v1 blockers.
 
 ---
 
