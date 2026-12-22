@@ -1,3 +1,5 @@
+import type { Client } from './client/client.ts';
+
 export interface ConnectionOptions {
     id: string;
     /** Transport backend. Omitted: Bun runtime if available, else `node:net` (Node.js 20+). */
@@ -8,30 +10,77 @@ export interface ConnectionOptions {
     maxEnvelopeBytes?: number;
     /** Max JSON nesting depth when strictEnvelope is true (default: 64). */
     maxEnvelopeDepth?: number;
+    /**
+     * Max size of one frame in bytes, 1024 to 1048576 (default: 1048576). Applies both ways:
+     * sending a larger message rejects, receiving one closes the connection.
+     */
+    maxFrameBytes?: number;
+    /**
+     * Max request handlers running at once per connection (default: 64). Extra requests get a BUSY
+     * error.
+     */
+    maxConcurrentRequests?: number;
+    /**
+     * Max unanswered outgoing requests per connection (default: 1024). Extra requests reject with
+     * BUSY.
+     */
+    maxPendingRequests?: number;
 }
 
 export interface ServerOptions extends ConnectionOptions {
+    /** Permissions of the socket file (default: 0o600). */
     chmod?: number;
-    /** Max in-flight request handlers per peer (default: 64). Extra requests get a BUSY error. */
-    maxConcurrentRequests?: number;
 }
 
-export interface ClientOptions extends ConnectionOptions {
-    /** Called when an emit handler throws or an emitted payload fails schema validation. */
-    onError?: (error: Error) => void;
-    /** Max in-flight requests tracked by the client (default: 1024). Extra requests reject with BUSY. */
-    maxPendingRequests?: number;
-    reconnect?: {
-        attempts: number;
-        backoff: 'fixed' | 'exponential';
-        initialDelay: number;
-    };
+export interface ReconnectOptions {
+    /** Delay before a retry in milliseconds (default: 1000). */
+    delayMs?: number;
+    /** `exponential` doubles the delay after every failed retry (default: `fixed`). */
+    backoff?: 'fixed' | 'exponential';
+    /** Upper limit for the exponential delay in milliseconds (default: 30000). */
+    maxDelayMs?: number;
+    /**
+     * Retries of the first connect before `Client.connect()` rejects (default: 5). After a later
+     * loss the client retries until `disconnect()`.
+     */
+    attempts?: number;
 }
+
+export interface ClientOptions<
+    OutgoingEvents extends Record<string, unknown> = Record<string, unknown>,
+    IncomingEvents extends Record<string, unknown> = Record<string, unknown>,
+> extends ConnectionOptions {
+    /**
+     * Called when an emit handler throws, an emitted payload fails schema validation, the
+     * connection breaks because of an error, or `onConnect` fails during a reconnect.
+     */
+    onError?: (error: Error) => void;
+    /** Keep the connection up. `true` uses the defaults of {@link ReconnectOptions}. */
+    reconnect?: boolean | ReconnectOptions;
+    /**
+     * Runs on every successful connect and reconnect, before the client counts as connected. Use
+     * `session` to talk to the server here; the client itself rejects until this has finished.
+     * Register handlers for server events before the first request: the server's first message can
+     * arrive together with the reply.
+     *
+     * If it throws, the connection is closed. During the first connect `Client.connect()` rejects
+     * with that error; during a reconnect it goes to `onError` and the client tries again.
+     */
+    onConnect?: (session: ClientSession<OutgoingEvents, IncomingEvents>) => void | Promise<unknown>;
+}
+
+/** The messaging part of a client, bound to a connection that is still being set up. */
+export type ClientSession<
+    OutgoingEvents extends Record<string, unknown> = Record<string, unknown>,
+    IncomingEvents extends Record<string, unknown> = Record<string, unknown>,
+> = Pick<Client<OutgoingEvents, IncomingEvents>, 'on' | 'onRequest' | 'emit' | 'request'>;
 
 export type MessageHandler<T = unknown> = (data: T) => void | Promise<void>;
 export type RequestHandler<T = unknown, R = unknown> = (data: T) => R | Promise<R>;
 
 /** Structural subset of a zod schema (zod v3/v4 compatible), so zod stays an optional dependency. */
 export interface PayloadSchema<T = unknown> {
-    safeParse(data: unknown): { success: true; data: T } | { success: false; error: { message: string } };
+    safeParse(
+        data: unknown,
+    ): { success: true; data: T } | { success: false; error: { message: string } };
 }

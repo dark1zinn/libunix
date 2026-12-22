@@ -14,12 +14,13 @@ export class PendingRequestRegistry {
 
     constructor(private readonly maxPending: number = DEFAULT_MAX_PENDING_REQUESTS) {}
 
+    /** Throws, rather than returning a rejected promise, so that callers never send the request. */
     register(correlationKey: string, timeoutMs: number): Promise<unknown> {
         if (this.pending.size >= this.maxPending) {
-            return Promise.reject(new LibunixError('BUSY', 'Too many pending requests'));
+            throw new LibunixError('BUSY', 'Too many pending requests');
         }
         if (this.pending.has(correlationKey)) {
-            return Promise.reject(new LibunixError('PROTOCOL_ERROR', 'Duplicate correlation id'));
+            throw new LibunixError('PROTOCOL_ERROR', 'Duplicate correlation id');
         }
 
         return new Promise((resolve, reject) => {

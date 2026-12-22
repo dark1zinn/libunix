@@ -3,8 +3,10 @@ export { Server, RemotePeer } from './server/server.ts';
 
 export type {
     ClientOptions,
+    ClientSession,
     ConnectionOptions,
     MessageHandler,
+    ReconnectOptions,
     RequestHandler,
     ServerOptions,
 } from './types.ts';

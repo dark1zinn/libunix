@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { Client, Server } from '../../src/index.ts';
+import net from 'node:net';
+import { Client, Server, type RemotePeer } from '../../src/index.ts';
 import { ADAPTERS, tempSocketPath, waitFor } from '../_helpers.ts';
 
 type Blob = { n: number; body: string };
@@ -58,6 +59,54 @@ describe.each(ADAPTERS)('backpressure (%s)', (adapter) => {
         expectBlobs(received, 32);
 
         await client.disconnect();
+        await server.close();
+    });
+
+    test('peer.close delivers what is queued before the client loses the connection', async () => {
+        const id = tempSocketPath();
+        const server = await Server.create({ id, adapter });
+        server.on('connection', (peer) => {
+            peer.on('start', async () => {
+                for (let n = 0; n < 8; n++) {
+                    await peer.emit('blob', blob(n));
+                }
+                await peer.close();
+            });
+        });
+        const client = await Client.connect({ id, adapter });
+        const received: Blob[] = [];
+        client.on('blob', (data) => {
+            received.push(data as Blob);
+        });
+        const lost = Promise.withResolvers<void>();
+        client.onDisconnect(() => lost.resolve());
+
+        await client.emit('start', null);
+        await lost.promise;
+        expectBlobs(received, 8);
+
+        await client.disconnect();
+        await server.close();
+    });
+
+    test('peer.close gives up on a client that never reads', async () => {
+        const id = tempSocketPath();
+        const server = await Server.create({ id, adapter });
+        const connected = Promise.withResolvers<RemotePeer<Record<string, unknown>>>();
+        server.on('connection', (peer) => connected.resolve(peer));
+        // Without a 'data' listener the socket stops reading once its buffer is full.
+        const stalled = net.connect({ path: id });
+        stalled.on('error', () => {});
+        const peer = await connected.promise;
+        for (let n = 0; n < 8; n++) {
+            await peer.emit('blob', blob(n));
+        }
+
+        const startedAt = performance.now();
+        await peer.close();
+        expect(performance.now() - startedAt).toBeLessThan(2_000);
+
+        stalled.destroy();
         await server.close();
     });
 });

@@ -3,8 +3,8 @@ import { existsSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Client } from '../../src/client/client.ts';
-import { PendingRequestRegistry } from '../../src/client/pending.ts';
 import { connectWithRetry } from '../../src/client/reconnect.ts';
+import { PendingRequestRegistry } from '../../src/connection/pending.ts';
 import { Server } from '../../src/server/server.ts';
 import { LibunixError } from '../../src/utils/errors.ts';
 
@@ -42,7 +42,7 @@ describe('connectWithRetry', () => {
                 }
                 return 'connected';
             },
-            { attempts: 5, backoff: 'fixed', initialDelay: 10 },
+            { attempts: 5, backoff: 'fixed', delayMs: 10, maxDelayMs: 1_000 },
         );
         expect(result).toBe('connected');
         expect(calls).toBe(3);

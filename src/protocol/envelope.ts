@@ -189,15 +189,3 @@ export function decodeEnvelope(
         }
     }
 }
-
-export function decodeEnvelopeOptionsFromConnection(options: {
-    strictEnvelope?: boolean;
-    maxEnvelopeBytes?: number;
-    maxEnvelopeDepth?: number;
-}): DecodeEnvelopeOptions {
-    return {
-        strictEnvelope: options.strictEnvelope,
-        maxEnvelopeBytes: options.maxEnvelopeBytes,
-        maxEnvelopeDepth: options.maxEnvelopeDepth,
-    };
-}

@@ -1,26 +1,41 @@
 import { chmodSync, existsSync, unlinkSync } from 'node:fs';
-import type { TransportAdapter, TransportListenHandle } from '../transport/adapter.ts';
+import { encodeEmitFrame } from '../connection/channel.ts';
+import { assertMaxFrameBytes } from '../protocol/frame.ts';
+import type {
+    TransportAdapter,
+    TransportListenHandle,
+    TransportSocket,
+} from '../transport/adapter.ts';
 import type { ServerOptions } from '../types.ts';
-import { resolveSocketPath } from '../utils/path.ts';
 import { LibunixError, toError } from '../utils/errors.ts';
 import { registerLifecycle, unregisterLifecycle } from '../utils/lifecycle.ts';
+import { resolveSocketPath } from '../utils/path.ts';
+import { RemotePeer } from './peer.ts';
 import { prepareSocketPath } from './socket-hygiene.ts';
 import { createTransportAdapter } from './transport-factory.ts';
-import { RemotePeer } from './peer.ts';
-import { decodeEnvelopeOptionsFromConnection } from '../protocol/envelope.ts';
 
-type ConnectionHandler<T extends Record<string, unknown>> = (peer: RemotePeer<T>) => void;
+type Events = Record<string, unknown>;
+type ConnectionHandler<In extends Events, Out extends Events> = (peer: RemotePeer<In, Out>) => void;
+type DisconnectHandler<In extends Events, Out extends Events> = (
+    peer: RemotePeer<In, Out>,
+    error?: Error,
+) => void;
+type ErrorHandler = (err: Error) => void;
 
-export class Server<IncomingEvents extends Record<string, unknown> = Record<string, unknown>> {
-    private readonly connectionHandlers: ConnectionHandler<IncomingEvents>[] = [];
-    private readonly errorHandlers: ((err: Error) => void)[] = [];
-    private readonly peers = new Map<string, RemotePeer<IncomingEvents>>();
+export class Server<
+    IncomingEvents extends Events = Events,
+    OutgoingEvents extends Events = Events,
+> {
+    private readonly connectionHandlers: ConnectionHandler<IncomingEvents, OutgoingEvents>[] = [];
+    private readonly disconnectHandlers: DisconnectHandler<IncomingEvents, OutgoingEvents>[] = [];
+    private readonly errorHandlers: ErrorHandler[] = [];
+    private readonly peersById = new Map<string, RemotePeer<IncomingEvents, OutgoingEvents>>();
 
     private listener: TransportListenHandle | undefined;
-    private closed = false;
+    private closing: Promise<void> | undefined;
     private readonly lifecycleParticipant = {
         close: () => this.close(),
-        disposeSync: () => this.syncDispose(),
+        disposeSync: () => this.stopListening(),
     };
 
     private constructor(
@@ -29,74 +44,100 @@ export class Server<IncomingEvents extends Record<string, unknown> = Record<stri
         private readonly transport: TransportAdapter,
     ) {}
 
-    static async create<T extends Record<string, unknown> = Record<string, unknown>>(
+    static async create<In extends Events = Events, Out extends Events = Events>(
         options: ServerOptions,
-    ): Promise<Server<T>> {
+    ): Promise<Server<In, Out>> {
+        assertMaxFrameBytes(options.maxFrameBytes);
         const transport = createTransportAdapter(options.adapter);
         const socketPath = resolveSocketPath(options.id);
         await prepareSocketPath(socketPath, transport);
 
-        const server = new Server<T>(options, socketPath, transport);
+        const server = new Server<In, Out>(options, socketPath, transport);
         await server.start();
         registerLifecycle(server.lifecycleParticipant);
         return server;
     }
 
-    on(event: 'connection', callback: ConnectionHandler<IncomingEvents>): this;
-    on(event: 'error', callback: (err: Error) => void): this;
+    /** Connected clients by `peer.id`. */
+    get peers(): ReadonlyMap<string, RemotePeer<IncomingEvents, OutgoingEvents>> {
+        return this.peersById;
+    }
+
+    on(event: 'connection', callback: ConnectionHandler<IncomingEvents, OutgoingEvents>): this;
+    /**
+     * Fires once per client when its connection is gone; the client has already left `peers`.
+     * `error` is set if a socket error or a protocol violation ended it.
+     */
+    on(event: 'disconnect', callback: DisconnectHandler<IncomingEvents, OutgoingEvents>): this;
+    on(event: 'error', callback: ErrorHandler): this;
     on(
-        event: 'connection' | 'error',
-        callback: ConnectionHandler<IncomingEvents> | ((err: Error) => void),
+        event: 'connection' | 'disconnect' | 'error',
+        callback:
+            | ConnectionHandler<IncomingEvents, OutgoingEvents>
+            | DisconnectHandler<IncomingEvents, OutgoingEvents>
+            | ErrorHandler,
     ): this {
         if (event === 'connection') {
-            this.connectionHandlers.push(callback as ConnectionHandler<IncomingEvents>);
+            this.connectionHandlers.push(
+                callback as ConnectionHandler<IncomingEvents, OutgoingEvents>,
+            );
+        } else if (event === 'disconnect') {
+            this.disconnectHandlers.push(
+                callback as DisconnectHandler<IncomingEvents, OutgoingEvents>,
+            );
         } else {
-            this.errorHandlers.push(callback as (err: Error) => void);
+            this.errorHandlers.push(callback as ErrorHandler);
         }
         return this;
     }
 
-    async close(): Promise<void> {
-        if (this.closed) {
+    /** Sends a one-way event to every connected client. */
+    async broadcast<K extends keyof OutgoingEvents>(
+        event: K,
+        data: OutgoingEvents[K],
+    ): Promise<void> {
+        if (this.peersById.size === 0) {
             return;
         }
-        this.closed = true;
-
-        for (const peer of this.peers.values()) {
-            await this.transport.close(peer.socket);
+        const frame = encodeEmitFrame(event as string, data, this.options.maxFrameBytes);
+        for (const peer of this.peersById.values()) {
+            peer.sendFrame(frame);
         }
-        this.peers.clear();
-
-        this.listener?.close(true);
-        this.listener = undefined;
-
-        this.unlinkSocketFile();
-
-        unregisterLifecycle(this.lifecycleParticipant);
     }
 
-    private syncDispose(): void {
-        if (this.closed) {
-            return;
-        }
-        this.listener?.close(true);
-        this.listener = undefined;
-        this.unlinkSocketFile();
-    }
-
-    private unlinkSocketFile(): void {
-        try {
-            unlinkSync(this.socketPath);
-        } catch (error) {
-            if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-                return;
-            }
-            this.emitError(toError(error));
-        }
+    /**
+     * Stops accepting clients and removes the socket file at once, then closes every connection
+     * after sending what is still queued for it.
+     */
+    close(): Promise<void> {
+        this.closing ??= this.shutDown();
+        return this.closing;
     }
 
     [Symbol.dispose](): void {
         void this.close();
+    }
+
+    private async shutDown(): Promise<void> {
+        this.stopListening();
+        await Promise.all([...this.peersById.values()].map((peer) => peer.close()));
+        unregisterLifecycle(this.lifecycleParticipant);
+    }
+
+    /** Unlinks together with the listener: any later, the path may belong to a new server. */
+    private stopListening(): void {
+        if (!this.listener) {
+            return;
+        }
+        this.listener.close(false);
+        this.listener = undefined;
+        try {
+            unlinkSync(this.socketPath);
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+                this.emitError(toError(error));
+            }
+        }
     }
 
     private async start(): Promise<void> {
@@ -106,30 +147,11 @@ export class Server<IncomingEvents extends Record<string, unknown> = Record<stri
         let listening: Promise<TransportListenHandle>;
         try {
             listening = this.transport.listen(this.socketPath, {
-                onOpen: (socket) => {
-                    const peer = new RemotePeer<IncomingEvents>(
-                        socket,
-                        this.transport,
-                        (error) => this.emitError(error),
-                        decodeEnvelopeOptionsFromConnection(this.options),
-                        this.options.maxConcurrentRequests,
-                    );
-                    this.peers.set(socket.handleId, peer);
-                    for (const handler of this.connectionHandlers) {
-                        handler(peer);
-                    }
-                },
-                onData: (socket, chunk) => {
-                    const peer = this.peers.get(socket.handleId);
-                    peer?.ingest(chunk);
-                },
-                onClose: (socket) => {
-                    this.peers.delete(socket.handleId);
-                },
-                onError: (socket, error) => {
-                    this.emitError(error);
-                    this.peers.delete(socket.handleId);
-                },
+                onOpen: (socket) => this.addPeer(socket),
+                onData: (socket, chunk) => this.peersById.get(socket.handleId)?.ingest(chunk),
+                onClose: (socket, error) =>
+                    this.peersById.get(socket.handleId)?.handleSocketClosed(error),
+                onError: (socket, error) => this.peersById.get(socket.handleId)?.fail(error),
                 onListenerError: (error) => this.emitError(error),
             });
         } finally {
@@ -152,6 +174,41 @@ export class Server<IncomingEvents extends Record<string, unknown> = Record<stri
 
         if (existsSync(this.socketPath)) {
             chmodSync(this.socketPath, mode);
+        }
+    }
+
+    private addPeer(socket: TransportSocket): void {
+        const peer = new RemotePeer<IncomingEvents, OutgoingEvents>(
+            socket,
+            this.transport,
+            (error) => this.emitError(error),
+            this.options,
+        );
+        this.peersById.set(peer.id, peer);
+        peer.onClose((error) => this.removePeer(peer, error));
+
+        for (const handler of this.connectionHandlers) {
+            try {
+                handler(peer);
+            } catch (error) {
+                this.emitError(toError(error));
+                void peer.close();
+                return;
+            }
+        }
+    }
+
+    private removePeer(
+        peer: RemotePeer<IncomingEvents, OutgoingEvents>,
+        error: Error | undefined,
+    ): void {
+        this.peersById.delete(peer.id);
+        for (const handler of this.disconnectHandlers) {
+            try {
+                handler(peer, error);
+            } catch (handlerError) {
+                this.emitError(toError(handlerError));
+            }
         }
     }
 
