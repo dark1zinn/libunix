@@ -8,6 +8,7 @@ import { encodeEmit } from '../../src/protocol/envelope.ts';
 import { encodeFrame, zeroCorrelation } from '../../src/protocol/frame.ts';
 import { createBunTransportAdapter } from '../../src/transport/bun.ts';
 import { lifecycleDebugState } from '../../src/utils/lifecycle.ts';
+import { makeStaleSocket } from '../_helpers.ts';
 
 function tempSocketPath(): string {
     return join(tmpdir(), `libunix-e2e-${crypto.randomUUID()}.sock`);
@@ -121,10 +122,7 @@ describe('integration: full stack', () => {
     });
 
     test('removes stale non-listening socket file on Server.create', async () => {
-        // bind a real unix socket in a short-lived process so a stale socket inode remains
-        Bun.spawnSync(['python3', '-c', 'import socket,sys;s=socket.socket(socket.AF_UNIX);s.bind(sys.argv[1])', socketPath]);
-        expect(existsSync(socketPath)).toBe(true);
-        expect(existsSync(socketPath)).toBe(true);
+        await makeStaleSocket(socketPath);
 
         const server = await Server.create({ id: socketPath, adapter: 'bun' });
         const ready = Promise.withResolvers<void>();
