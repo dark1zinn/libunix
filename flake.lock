@@ -1,5 +1,25 @@
 {
   "nodes": {
+    "nix-bun": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1797795819,
+        "narHash": "sha256-rwhRXf3pvGb3DaUkCpX3I8lcS8EzcjTxXrx6CKSdLxg=",
+        "owner": "Daste745",
+        "repo": "nix-bun",
+        "rev": "4d290c6d9c8a99b8e087c8716ee3c0c933a81f52",
+        "type": "github"
+      },
+      "original": {
+        "owner": "Daste745",
+        "repo": "nix-bun",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1797460341,
@@ -16,6 +36,7 @@
     },
     "root": {
       "inputs": {
+        "nix-bun": "nix-bun",
         "nixpkgs": "nixpkgs"
       }
     }
