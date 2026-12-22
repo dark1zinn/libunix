@@ -30,7 +30,7 @@ describe('NodeTransportAdapter', () => {
         const serverAccumulator = new StreamAccumulator();
         const received: DecodedFrame[] = [];
 
-        const listener = adapter.listen(socketPath, {
+        const listener = await adapter.listen(socketPath, {
             onData(_socket, chunk) {
                 received.push(...serverAccumulator.append(chunk));
             },
@@ -59,7 +59,7 @@ describe('NodeTransportAdapter', () => {
     });
 
     test('probeConnect returns alive when server is listening', async () => {
-        const listener = adapter.listen(socketPath, { onData() {} });
+        const listener = await adapter.listen(socketPath, { onData() {} });
         const result = await adapter.probeConnect(socketPath);
         expect(result).toBe('alive');
         listener.close(true);

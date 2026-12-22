@@ -3,12 +3,16 @@ import type { TransportSocket } from './adapter.ts';
 type QueueState = {
     pending: Uint8Array[];
     draining: boolean;
+    /** The socket accepted less than it was given; wait for `resume()`. */
+    blocked: boolean;
+    onFlushed: (() => void)[];
 };
 
-export type SocketWriteFn = (socket: TransportSocket, data: Uint8Array) => void;
+/** Writes to the socket and returns how many bytes it accepted (0 or less: none). */
+export type SocketWriteFn = (socket: TransportSocket, data: Uint8Array) => number;
 
 /**
- * Serializes outbound writes per socket (§4.4).
+ * Serializes outbound writes per socket and holds back what the socket does not accept (§4.4).
  */
 export class SendQueue {
     private readonly states = new Map<string, QueueState>();
@@ -18,11 +22,42 @@ export class SendQueue {
     enqueue(socket: TransportSocket, data: Uint8Array): void {
         const state = this.getOrCreateState(socket.handleId);
         state.pending.push(data);
-        this.drain(socket, state);
+        if (!state.blocked) {
+            this.drain(socket, state);
+        }
     }
 
+    /** Call when the socket is writable again. */
+    resume(socket: TransportSocket): void {
+        const state = this.states.get(socket.handleId);
+        if (state) {
+            state.blocked = false;
+            this.drain(socket, state);
+        }
+    }
+
+    /** Resolves `true` once nothing is queued any more, `false` if that takes over `timeoutMs`. */
+    flush(socket: TransportSocket, timeoutMs: number): Promise<boolean> {
+        const state = this.states.get(socket.handleId);
+        if (!state) {
+            return Promise.resolve(true);
+        }
+        return new Promise((resolve) => {
+            const timer = setTimeout(() => resolve(false), timeoutMs);
+            state.onFlushed.push(() => {
+                clearTimeout(timer);
+                resolve(true);
+            });
+        });
+    }
+
+    /** Drops everything queued for the socket. */
     clear(socket: TransportSocket): void {
-        this.states.delete(socket.handleId);
+        const state = this.states.get(socket.handleId);
+        if (state) {
+            state.pending.length = 0;
+            this.finish(socket, state);
+        }
     }
 
     pendingCount(socket: TransportSocket): number {
@@ -32,7 +67,7 @@ export class SendQueue {
     private getOrCreateState(handleId: string): QueueState {
         let state = this.states.get(handleId);
         if (!state) {
-            state = { pending: [], draining: false };
+            state = { pending: [], draining: false, blocked: false, onFlushed: [] };
             this.states.set(handleId, state);
         }
         return state;
@@ -46,14 +81,26 @@ export class SendQueue {
 
         while (state.pending.length > 0) {
             const next = state.pending[0]!;
-            this.writeBytes(socket, next);
+            const written = this.writeBytes(socket, next);
+            if (written < next.length) {
+                if (written > 0) {
+                    state.pending[0] = next.subarray(written);
+                }
+                state.blocked = true;
+                state.draining = false;
+                return;
+            }
             state.pending.shift();
         }
 
         state.draining = false;
+        this.finish(socket, state);
+    }
 
-        if (state.pending.length === 0) {
-            this.states.delete(socket.handleId);
+    private finish(socket: TransportSocket, state: QueueState): void {
+        this.states.delete(socket.handleId);
+        for (const callback of state.onFlushed.splice(0)) {
+            callback();
         }
     }
 }

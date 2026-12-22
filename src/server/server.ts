@@ -2,6 +2,7 @@ import { chmodSync, existsSync, unlinkSync } from 'node:fs';
 import type { TransportAdapter, TransportListenHandle } from '../transport/adapter.ts';
 import type { ServerOptions } from '../types.ts';
 import { resolveSocketPath } from '../utils/path.ts';
+import { LibunixError, toError } from '../utils/errors.ts';
 import { registerLifecycle, unregisterLifecycle } from '../utils/lifecycle.ts';
 import { prepareSocketPath } from './socket-hygiene.ts';
 import { createTransportAdapter } from './transport-factory.ts';
@@ -36,7 +37,7 @@ export class Server<IncomingEvents extends Record<string, unknown> = Record<stri
         await prepareSocketPath(socketPath, transport);
 
         const server = new Server<T>(options, socketPath, transport);
-        server.start();
+        await server.start();
         registerLifecycle(server.lifecycleParticipant);
         return server;
     }
@@ -90,10 +91,7 @@ export class Server<IncomingEvents extends Record<string, unknown> = Record<stri
             if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
                 return;
             }
-            const err = error instanceof Error ? error : new Error(String(error));
-            for (const handler of this.errorHandlers) {
-                handler(err);
-            }
+            this.emitError(toError(error));
         }
     }
 
@@ -101,39 +99,55 @@ export class Server<IncomingEvents extends Record<string, unknown> = Record<stri
         void this.close();
     }
 
-    private start(): void {
+    private async start(): Promise<void> {
         // Restrict permissions at creation time so the socket is never briefly world-accessible.
         const mode = this.options.chmod ?? 0o600;
         const previousUmask = process.umask(~mode & 0o777);
+        let listening: Promise<TransportListenHandle>;
         try {
-          this.listener = this.transport.listen(this.socketPath, {
-            onOpen: (socket) => {
-                const peer = new RemotePeer<IncomingEvents>(
-                    socket,
-                    this.transport,
-                    (error) => this.emitError(error),
-                    decodeEnvelopeOptionsFromConnection(this.options),
-                    this.options.maxConcurrentRequests,
-                );
-                this.peers.set(socket.handleId, peer);
-                for (const handler of this.connectionHandlers) {
-                    handler(peer);
-                }
-            },
-            onData: (socket, chunk) => {
-                const peer = this.peers.get(socket.handleId);
-                peer?.ingest(chunk);
-            },
-            onClose: (socket) => {
-                this.peers.delete(socket.handleId);
-            },
-            onError: (socket, error) => {
-                this.emitError(error);
-                this.peers.delete(socket.handleId);
-            },
-        });
+            listening = this.transport.listen(this.socketPath, {
+                onOpen: (socket) => {
+                    const peer = new RemotePeer<IncomingEvents>(
+                        socket,
+                        this.transport,
+                        (error) => this.emitError(error),
+                        decodeEnvelopeOptionsFromConnection(this.options),
+                        this.options.maxConcurrentRequests,
+                    );
+                    this.peers.set(socket.handleId, peer);
+                    for (const handler of this.connectionHandlers) {
+                        handler(peer);
+                    }
+                },
+                onData: (socket, chunk) => {
+                    const peer = this.peers.get(socket.handleId);
+                    peer?.ingest(chunk);
+                },
+                onClose: (socket) => {
+                    this.peers.delete(socket.handleId);
+                },
+                onError: (socket, error) => {
+                    this.emitError(error);
+                    this.peers.delete(socket.handleId);
+                },
+                onListenerError: (error) => this.emitError(error),
+            });
         } finally {
+            // The bind already happened; never hold the process-wide umask across an await.
             process.umask(previousUmask);
+        }
+
+        try {
+            this.listener = await listening;
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === 'EADDRINUSE') {
+                throw new LibunixError(
+                    'EADDRINUSE',
+                    `Another process is already listening on ${this.socketPath}`,
+                    { cause: error },
+                );
+            }
+            throw error;
         }
 
         if (existsSync(this.socketPath)) {

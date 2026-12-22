@@ -1,11 +1,15 @@
 import type { Socket, SocketHandler, SocketListener } from 'bun';
-import type {
-    ProbeConnectResult,
-    TransportAdapter,
-    TransportListenHandle,
-    TransportSocket,
-    TransportSocketHandlers,
+import { toError } from '../utils/errors.ts';
+import {
+    CLOSE_FLUSH_TIMEOUT_MS,
+    SUN_PATH_MAX_BYTES,
+    type ProbeConnectResult,
+    type TransportAdapter,
+    type TransportListenHandle,
+    type TransportSocket,
+    type TransportSocketHandlers,
 } from './adapter.ts';
+import { DEFAULT_PROBE_TIMEOUT_MS, probeWith } from './probe.ts';
 import { SendQueue } from './send-queue.ts';
 
 type BunSocketData = {
@@ -22,10 +26,6 @@ function toUint8Array(data: string | ArrayBuffer | Uint8Array): Uint8Array {
         return data;
     }
     return new Uint8Array(data);
-}
-
-function normalizeError(error: unknown): Error {
-    return error instanceof Error ? error : new Error(String(error));
 }
 
 export class BunSocketHandle implements TransportSocket {
@@ -46,53 +46,24 @@ export class BunSocketHandle implements TransportSocket {
     }
 }
 
-function createSocketHandlers(handlers: TransportSocketHandlers): SocketHandler<BunSocketData> {
-    return {
-        open(socket: BunSocket) {
-            const handle = BunSocketHandle.fromNative(socket);
-            handlers.onOpen?.(handle);
-        },
-        data(socket: BunSocket, data: string | ArrayBuffer | Uint8Array) {
-            const handle = BunSocketHandle.fromNative(socket);
-            handlers.onData(handle, toUint8Array(data));
-        },
-        close(socket: BunSocket, error?: Error) {
-            const handle = BunSocketHandle.fromNative(socket);
-            handlers.onClose?.(handle, error ? normalizeError(error) : undefined);
-        },
-        error(socket: BunSocket, error: Error) {
-            const handle = BunSocketHandle.fromNative(socket);
-            handlers.onError?.(handle, normalizeError(error));
-        },
-    };
-}
-
 const probeSocketHandlers: SocketHandler<BunSocketData> = {
     open() {},
     data() {},
     error() {},
 };
 
-function isProbeRefused(error: unknown): boolean {
-    if (error && typeof error === 'object' && 'code' in error) {
-        const code = (error as { code?: string }).code;
-        if (code === 'ECONNREFUSED' || code === 'ENOENT') {
-            return true;
-        }
-    }
-    const message = error instanceof Error ? error.message : String(error);
-    return message.includes('ECONNREFUSED') || message.includes('ENOENT');
-}
-
 export class BunTransportAdapter implements TransportAdapter {
-    private readonly outbound = new SendQueue((socket, data) => {
-        this.writeImmediate(socket, data);
-    });
+    // On Linux, Bun reaches paths beyond sun_path.
+    readonly maxPathBytes = process.platform === 'linux' ? Infinity : SUN_PATH_MAX_BYTES;
 
-    listen(path: string, handlers: TransportSocketHandlers): TransportListenHandle {
+    private readonly outbound = new SendQueue((socket, data) =>
+        (socket as BunSocketHandle).native.write(data),
+    );
+
+    async listen(path: string, handlers: TransportSocketHandlers): Promise<TransportListenHandle> {
         const listener: SocketListener<BunSocketData> = Bun.listen({
             unix: path,
-            socket: createSocketHandlers(handlers),
+            socket: this.createSocketHandlers(handlers),
         });
 
         return {
@@ -105,32 +76,19 @@ export class BunTransportAdapter implements TransportAdapter {
     async connect(path: string, handlers: TransportSocketHandlers): Promise<TransportSocket> {
         const native = await Bun.connect<BunSocketData>({
             unix: path,
-            socket: createSocketHandlers(handlers),
+            socket: this.createSocketHandlers(handlers),
         });
         return BunSocketHandle.fromNative(native);
     }
 
-    async probeConnect(path: string, timeoutMs = 200): Promise<ProbeConnectResult> {
-        let native: BunSocket | undefined;
-        try {
-            native = await Promise.race([
-                Bun.connect<BunSocketData>({
-                    unix: path,
-                    socket: probeSocketHandlers,
-                }),
-                new Promise<never>((_, reject) => {
-                    setTimeout(() => reject(new Error('probeConnect timeout')), timeoutMs);
-                }),
-            ]);
-            return 'alive';
-        } catch (error) {
-            if (isProbeRefused(error)) {
-                return 'refused';
-            }
-            throw error;
-        } finally {
-            native?.end();
-        }
+    probeConnect(path: string, timeoutMs = DEFAULT_PROBE_TIMEOUT_MS): Promise<ProbeConnectResult> {
+        return probeWith(async () => {
+            const native = await Bun.connect<BunSocketData>({
+                unix: path,
+                socket: probeSocketHandlers,
+            });
+            return () => native.end();
+        }, timeoutMs);
     }
 
     write(socket: TransportSocket, data: Uint8Array): void {
@@ -138,14 +96,39 @@ export class BunTransportAdapter implements TransportAdapter {
     }
 
     async close(socket: TransportSocket): Promise<void> {
-        this.outbound.clear(socket);
-        const handle = socket as BunSocketHandle;
-        handle.native.end();
+        const { native } = socket as BunSocketHandle;
+        // end() would drop what is still queued here.
+        if (
+            this.outbound.pendingCount(socket) > 0 &&
+            !(await this.outbound.flush(socket, CLOSE_FLUSH_TIMEOUT_MS))
+        ) {
+            native.terminate();
+            return;
+        }
+        native.end();
     }
 
-    private writeImmediate(socket: TransportSocket, data: Uint8Array): void {
-        const handle = socket as BunSocketHandle;
-        handle.native.write(data);
+    private createSocketHandlers(handlers: TransportSocketHandlers): SocketHandler<BunSocketData> {
+        const { outbound } = this;
+        return {
+            open(socket: BunSocket) {
+                handlers.onOpen?.(BunSocketHandle.fromNative(socket));
+            },
+            data(socket: BunSocket, data: string | ArrayBuffer | Uint8Array) {
+                handlers.onData(BunSocketHandle.fromNative(socket), toUint8Array(data));
+            },
+            drain(socket: BunSocket) {
+                outbound.resume(BunSocketHandle.fromNative(socket));
+            },
+            close(socket: BunSocket, error?: Error) {
+                const handle = BunSocketHandle.fromNative(socket);
+                outbound.clear(handle);
+                handlers.onClose?.(handle, error ? toError(error) : undefined);
+            },
+            error(socket: BunSocket, error: Error) {
+                handlers.onError?.(BunSocketHandle.fromNative(socket), toError(error));
+            },
+        };
     }
 }
 
