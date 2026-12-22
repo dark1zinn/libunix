@@ -39,10 +39,9 @@ describe.each(ADAPTERS)('request/response (%s)', (adapter) => {
         client.onRequest('hang', () => new Promise(() => {}));
         await expect(peer.request('hang', null, 20)).rejects.toMatchObject({ code: 'TIMEOUT' });
 
-        const pending = peer.request('hang', null);
-        const rejection = expect(pending).rejects.toMatchObject({ code: 'CONNECTION_LOST' });
+        const outcome = peer.request('hang', null).catch((error: unknown) => error);
         await client.disconnect();
-        await rejection;
+        expect(await outcome).toMatchObject({ code: 'CONNECTION_LOST' });
     });
 
     test('event maps type both directions', () => {
