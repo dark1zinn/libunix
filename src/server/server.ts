@@ -9,9 +9,10 @@ import type {
 import type { ServerOptions } from '../types.ts';
 import { LibunixError, toError } from '../utils/errors.ts';
 import { registerLifecycle, unregisterLifecycle } from '../utils/lifecycle.ts';
-import { resolveSocketPath } from '../utils/path.ts';
+import { assertSocketPathLength, resolveSocketPath } from '../utils/path.ts';
 import { RemotePeer } from './peer.ts';
-import { prepareSocketPath } from './socket-hygiene.ts';
+import { createParentDirectory, prepareSocketPath } from './socket-hygiene.ts';
+import { acquireStartupLock } from './startup-lock.ts';
 import { createTransportAdapter } from './transport-factory.ts';
 
 type Events = Record<string, unknown>;
@@ -50,10 +51,20 @@ export class Server<
         assertMaxFrameBytes(options.maxFrameBytes);
         const transport = createTransportAdapter(options.adapter);
         const socketPath = resolveSocketPath(options.id);
-        await prepareSocketPath(socketPath, transport);
+        assertSocketPathLength(socketPath, transport.maxPathBytes);
+        const { mkdirParent } = options;
+        if (mkdirParent) {
+            createParentDirectory(socketPath, mkdirParent === true ? undefined : mkdirParent.mode);
+        }
 
         const server = new Server<In, Out>(options, socketPath, transport);
-        await server.start();
+        const releaseLock = options.lockfile ? acquireStartupLock(socketPath) : undefined;
+        try {
+            await prepareSocketPath(socketPath, transport);
+            await server.start();
+        } finally {
+            releaseLock?.();
+        }
         registerLifecycle(server.lifecycleParticipant, options.handleSignals);
         return server;
     }

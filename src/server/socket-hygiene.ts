@@ -1,6 +1,15 @@
-import { lstatSync, unlinkSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, unlinkSync } from 'node:fs';
+import { dirname } from 'node:path';
 import type { TransportAdapter } from '../transport/adapter.ts';
 import { LibunixError } from '../utils/errors.ts';
+
+export function createParentDirectory(socketPath: string, mode = 0o700): void {
+    const directory = dirname(socketPath);
+    // mkdir returns undefined if the directory exists; its permissions are not ours to change.
+    if (mkdirSync(directory, { recursive: true, mode }) !== undefined) {
+        chmodSync(directory, mode);
+    }
+}
 
 export async function prepareSocketPath(
     socketPath: string,
@@ -19,7 +28,7 @@ export async function prepareSocketPath(
     // Never delete something that is not a socket (e.g. a regular file the caller pointed at by mistake).
     if (!stat.isSocket()) {
         throw new LibunixError(
-            'EADDRINUSE',
+            'ENOTSOCK',
             `${socketPath} exists and is not a socket; refusing to remove it`,
         );
     }

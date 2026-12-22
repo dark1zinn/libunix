@@ -7,6 +7,7 @@ export type {
     ConnectionOptions,
     HandleSignalsOptions,
     MessageHandler,
+    MkdirParentOptions,
     ReconnectOptions,
     RequestHandler,
     ServerOptions,

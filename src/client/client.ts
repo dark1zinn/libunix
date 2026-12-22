@@ -11,7 +11,7 @@ import type {
 } from '../types.ts';
 import { LibunixError, toError } from '../utils/errors.ts';
 import { registerLifecycle, unregisterLifecycle } from '../utils/lifecycle.ts';
-import { resolveSocketPath } from '../utils/path.ts';
+import { assertSocketPathLength, resolveSocketPath } from '../utils/path.ts';
 import {
     connectWithRetry,
     HandshakeError,
@@ -55,6 +55,7 @@ export class Client<
         assertMaxFrameBytes(options.maxFrameBytes);
         const transport = createTransportAdapter(options.adapter);
         const socketPath = resolveSocketPath(options.id);
+        assertSocketPathLength(socketPath, transport.maxPathBytes);
         const client = new Client<Out, In>(options, socketPath, transport);
         await client.connectFirst();
         registerLifecycle(client.lifecycleParticipant, options.handleSignals);

@@ -42,6 +42,18 @@ export interface HandleSignalsOptions {
 export interface ServerOptions extends ConnectionOptions {
     /** Permissions of the socket file (default: 0o600). */
     chmod?: number;
+    /** Create the socket's parent directory if it is missing (default: false). */
+    mkdirParent?: boolean | MkdirParentOptions;
+    /**
+     * Hold `<socket path>.lock` while starting (default: false), so that two servers starting at
+     * once cannot remove each other's socket. Only works if every server on the path sets it.
+     */
+    lockfile?: boolean;
+}
+
+export interface MkdirParentOptions {
+    /** Permissions of a newly created directory (default: 0o700). Existing ones stay as they are. */
+    mode?: number;
 }
 
 export interface ReconnectOptions {

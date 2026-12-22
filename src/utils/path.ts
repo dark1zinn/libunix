@@ -34,6 +34,17 @@ export function sanitizeLogicalId(id: string): string {
     return trimmed;
 }
 
+/** Longer paths fail to bind, or are silently cut off, depending on the runtime. */
+export function assertSocketPathLength(socketPath: string, maxBytes: number): void {
+    const length = Buffer.byteLength(socketPath);
+    if (length > maxBytes) {
+        throw new LibunixError(
+            'INVALID_PATH',
+            `Socket path is ${length} bytes; the limit here is ${maxBytes}: ${socketPath}`,
+        );
+    }
+}
+
 export function resolveSocketPath(id: string): string {
     const resolved = isFilesystemPathId(id)
         ? resolve(id)
