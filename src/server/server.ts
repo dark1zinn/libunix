@@ -54,7 +54,7 @@ export class Server<
 
         const server = new Server<In, Out>(options, socketPath, transport);
         await server.start();
-        registerLifecycle(server.lifecycleParticipant);
+        registerLifecycle(server.lifecycleParticipant, options.handleSignals);
         return server;
     }
 

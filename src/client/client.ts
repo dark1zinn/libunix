@@ -57,7 +57,7 @@ export class Client<
         const socketPath = resolveSocketPath(options.id);
         const client = new Client<Out, In>(options, socketPath, transport);
         await client.connectFirst();
-        registerLifecycle(client.lifecycleParticipant);
+        registerLifecycle(client.lifecycleParticipant, options.handleSignals);
         return client;
     }
 

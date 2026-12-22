@@ -1,74 +1,92 @@
+import type { HandleSignalsOptions } from '../types.ts';
+
 export interface LifecycleParticipant {
     close(): Promise<void>;
     disposeSync?(): void;
 }
 
-let refCount = 0;
-let listenersAttached = false;
-const participants = new Set<LifecycleParticipant>();
+/** What a participant wants to happen on SIGINT/SIGTERM. */
+type SignalPolicy = 'reraise' | 'swallow' | 'ignore';
 
-let shuttingDown = false;
+const participants = new Map<LifecycleParticipant, SignalPolicy>();
+let exitAttached = false;
+let signalsAttached = false;
 
-function onSignal(): void {
-    if (shuttingDown) {
-        return;
+function resolvePolicy(handleSignals: boolean | HandleSignalsOptions): SignalPolicy {
+    if (handleSignals === false) {
+        return 'ignore';
     }
-    shuttingDown = true;
-    const snapshot = [...participants];
-    void Promise.all(snapshot.map((p) => p.close())).finally(() => {
-        shuttingDown = false;
-    });
+    return handleSignals !== true && handleSignals.swallow ? 'swallow' : 'reraise';
+}
+
+async function onSignal(signal: NodeJS.Signals): Promise<void> {
+    const signalled = [...participants].filter(([, policy]) => policy !== 'ignore');
+    // Decide now: closing removes our listeners. Any other listener owns the decision to exit.
+    const reraise =
+        process.listenerCount(signal) === 1 &&
+        signalled.every(([, policy]) => policy === 'reraise');
+
+    await Promise.allSettled(signalled.map(([participant]) => participant.close()));
+
+    if (reraise) {
+        setSignalListeners(false);
+        // 'exit' does not fire when a signal ends the process.
+        onExit();
+        process.kill(process.pid, signal);
+    }
 }
 
 function onExit(): void {
-    for (const participant of participants) {
+    for (const participant of participants.keys()) {
         participant.disposeSync?.();
     }
 }
 
-function attachSignalListeners(): void {
-    if (listenersAttached) {
+function setSignalListeners(attach: boolean): void {
+    if (attach === signalsAttached) {
         return;
     }
-    process.on('SIGINT', onSignal);
-    process.on('SIGTERM', onSignal);
-    process.on('exit', onExit);
-    listenersAttached = true;
+    signalsAttached = attach;
+    if (attach) {
+        process.on('SIGINT', onSignal);
+        process.on('SIGTERM', onSignal);
+    } else {
+        process.off('SIGINT', onSignal);
+        process.off('SIGTERM', onSignal);
+    }
 }
 
-function detachSignalListeners(): void {
-    if (!listenersAttached) {
+function setExitListener(attach: boolean): void {
+    if (attach === exitAttached) {
         return;
     }
-    process.off('SIGINT', onSignal);
-    process.off('SIGTERM', onSignal);
-    process.off('exit', onExit);
-    listenersAttached = false;
+    exitAttached = attach;
+    if (attach) {
+        process.on('exit', onExit);
+    } else {
+        process.off('exit', onExit);
+    }
 }
 
-export function registerLifecycle(participant: LifecycleParticipant): void {
-    participants.add(participant);
-    refCount += 1;
-    attachSignalListeners();
+function updateListeners(): void {
+    setExitListener(participants.size > 0);
+    setSignalListeners([...participants.values()].some((policy) => policy !== 'ignore'));
+}
+
+export function registerLifecycle(
+    participant: LifecycleParticipant,
+    handleSignals: boolean | HandleSignalsOptions = true,
+): void {
+    participants.set(participant, resolvePolicy(handleSignals));
+    updateListeners();
 }
 
 export function unregisterLifecycle(participant: LifecycleParticipant): void {
     participants.delete(participant);
-    refCount = Math.max(0, refCount - 1);
-    if (refCount === 0) {
-        detachSignalListeners();
-    }
+    updateListeners();
 }
 
 /** @internal Test helper */
-export function lifecycleDebugState(): {
-    refCount: number;
-    listenersAttached: boolean;
-    participantCount: number;
-} {
-    return {
-        refCount,
-        listenersAttached,
-        participantCount: participants.size,
-    };
+export function lifecycleDebugState(): { refCount: number; listenersAttached: boolean } {
+    return { refCount: participants.size, listenersAttached: signalsAttached };
 }

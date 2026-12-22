@@ -5,6 +5,7 @@ export type {
     ClientOptions,
     ClientSession,
     ConnectionOptions,
+    HandleSignalsOptions,
     MessageHandler,
     ReconnectOptions,
     RequestHandler,

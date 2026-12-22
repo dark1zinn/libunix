@@ -25,6 +25,18 @@ export interface ConnectionOptions {
      * BUSY.
      */
     maxPendingRequests?: number;
+    /**
+     * What to do on SIGINT/SIGTERM (default: `true`).
+     * - `true`: close, then let the signal end the process, unless the app listens for it too.
+     * - `{ swallow: true }`: close, but keep the process running.
+     * - `false`: do not listen for signals. A server still removes its socket file on exit.
+     */
+    handleSignals?: boolean | HandleSignalsOptions;
+}
+
+export interface HandleSignalsOptions {
+    /** Keep the process running after closing (default: false). */
+    swallow?: boolean;
 }
 
 export interface ServerOptions extends ConnectionOptions {
