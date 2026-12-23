@@ -103,6 +103,10 @@ export class Client<
         this.requireChannel().emit(event as string, data);
     }
 
+    /**
+     * Asks the server and resolves with what its `onRequest` handler returns. Rejects with TIMEOUT
+     * after `timeoutMs` (default: 30000); `Infinity` waits until the connection closes.
+     */
     async request<K extends keyof OutgoingEvents, ResponseType = unknown>(
         event: K,
         data: OutgoingEvents[K],

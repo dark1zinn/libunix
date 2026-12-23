@@ -55,7 +55,10 @@ export class RemotePeer<
         this.channel.emit(event as string, data);
     }
 
-    /** Asks the client and resolves with what its `onRequest` handler returns. */
+    /**
+     * Asks the client and resolves with what its `onRequest` handler returns. Rejects with TIMEOUT
+     * after `timeoutMs` (default: 30000); `Infinity` waits until the connection closes.
+     */
     request<K extends keyof OutgoingEvents, ResponseType = unknown>(
         event: K,
         data: OutgoingEvents[K],

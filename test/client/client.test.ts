@@ -21,6 +21,19 @@ describe('PendingRequestRegistry', () => {
         } satisfies Partial<LibunixError>);
     });
 
+    test.each([[Infinity], [30 * 24 * 60 * 60 * 1_000]])(
+        'a timeout of %d ms does not fire early',
+        async (timeoutMs) => {
+            const registry = new PendingRequestRegistry();
+            const response = registry.register('abc', timeoutMs);
+            const longerThanOneMs = registry.register('def', 20);
+            await expect(longerThanOneMs).rejects.toMatchObject({ code: 'TIMEOUT' });
+            expect(registry.pendingCount()).toBe(1);
+            registry.resolve('abc', 'late but fine');
+            expect(await response).toBe('late but fine');
+        },
+    );
+
     test('rejectAll fails pending requests', async () => {
         const registry = new PendingRequestRegistry();
         const promise = registry.register('abc', 5_000);

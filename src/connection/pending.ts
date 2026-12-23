@@ -3,11 +3,14 @@ import { LibunixError } from '../utils/errors.ts';
 type PendingEntry = {
     resolve: (value: unknown) => void;
     reject: (error: Error) => void;
-    timer: ReturnType<typeof setTimeout>;
+    timer: ReturnType<typeof setTimeout> | undefined;
 };
 
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 export const DEFAULT_MAX_PENDING_REQUESTS = 1024;
+
+/** Longest delay setTimeout supports (about 24 days); it fires at once for anything longer. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
 
 export class PendingRequestRegistry {
     private readonly pending = new Map<string, PendingEntry>();
@@ -24,10 +27,11 @@ export class PendingRequestRegistry {
         }
 
         return new Promise((resolve, reject) => {
-            const timer = setTimeout(() => {
+            const onTimeout = (): void => {
                 this.pending.delete(correlationKey);
                 reject(new LibunixError('TIMEOUT', `Request timed out after ${timeoutMs}ms`));
-            }, timeoutMs);
+            };
+            const timer = timeoutMs > MAX_TIMER_MS ? undefined : setTimeout(onTimeout, timeoutMs);
 
             this.pending.set(correlationKey, { resolve, reject, timer });
         });
