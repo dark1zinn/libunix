@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'bun:test';
 import { Client, Server, type RemotePeer } from '../../src/index.ts';
+import { z } from 'zod';
 import { FrameError } from '../../src/protocol/frame.ts';
 import { ADAPTERS, tempSocketPath } from '../_helpers.ts';
 
@@ -66,6 +67,24 @@ describe.each(ADAPTERS)('request/response (%s)', (adapter) => {
         }
     });
 
+    test('a schema that throws is reported instead of crashing the process', async () => {
+        // zod refuses to run async checks in safeParse.
+        const asyncSchema = z.string().refine(async () => true);
+        const reported = Promise.withResolvers<Error>();
+        server.on('error', (error) => reported.resolve(error));
+        peer.on('note', () => {}, asyncSchema);
+        peer.onRequest('ask', () => 'unreachable', asyncSchema);
+        peer.onRequest('ping', () => 'pong');
+
+        await client.emit('note', 'x');
+        expect(await reported.promise).toMatchObject({ code: 'HANDLER_THROW' });
+        await expect(client.request('ask', 'x', 1_000)).rejects.toMatchObject({
+            code: 'HANDLER_THROW',
+        });
+        const reply = await client.request('ping', null);
+        expect(reply).toBe('pong');
+    });
+
     describe.each([['client asks server'], ['server asks client']])('%s', (direction) => {
         type Handler = () => unknown;
         const onRequest = (event: string, handler: Handler): void =>
@@ -91,6 +110,14 @@ describe.each(ADAPTERS)('request/response (%s)', (adapter) => {
         ])('a handler error with an %s message rejects and keeps the connection', async (_n, m) => {
             onRequest('fail', () => {
                 throw new Error(m);
+            });
+            await expect(request('fail')).rejects.toMatchObject({ code: 'HANDLER_THROW' });
+            expect(await request('ping')).toBe('pong');
+        });
+
+        test('a handler error whose message is not a string keeps the connection', async () => {
+            onRequest('fail', () => {
+                throw Object.assign(new Error(), { message: { reason: 1 } });
             });
             await expect(request('fail')).rejects.toMatchObject({ code: 'HANDLER_THROW' });
             expect(await request('ping')).toBe('pong');

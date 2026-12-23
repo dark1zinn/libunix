@@ -261,29 +261,27 @@ export class Channel {
         if (!entry) {
             return;
         }
-        if (entry.schema) {
-            const parsed = entry.schema.safeParse(data);
-            if (!parsed.success) {
-                this.hooks.onError(
-                    new LibunixError(
-                        'INVALID_PAYLOAD',
-                        `Invalid payload for "${event}": ${parsed.error.message}`,
-                    ),
-                );
-                return;
-            }
-            data = parsed.data;
-        }
+        let problem: LibunixError | undefined;
         try {
-            await entry.handler(data);
+            // safeParse can throw as well, for example zod does for a schema with async checks.
+            const parsed = entry.schema?.safeParse(data);
+            if (parsed && !parsed.success) {
+                problem = new LibunixError(
+                    'INVALID_PAYLOAD',
+                    `Invalid payload for "${event}": ${parsed.error.message}`,
+                );
+            } else {
+                await entry.handler(parsed ? parsed.data : data);
+            }
         } catch (error) {
-            this.hooks.onError(
-                new LibunixError(
-                    'HANDLER_THROW',
-                    `Handler for "${event}" threw: ${toError(error).message}`,
-                    { cause: error },
-                ),
+            problem = new LibunixError(
+                'HANDLER_THROW',
+                `Handler for "${event}" threw: ${toError(error).message}`,
+                { cause: error },
             );
+        }
+        if (problem) {
+            this.hooks.onError(problem);
         }
     }
 
@@ -305,18 +303,15 @@ export class Channel {
             this.replyError(correlationId, 'BUSY', 'Too many concurrent requests');
             return;
         }
-        if (entry.schema) {
-            const parsed = entry.schema.safeParse(data);
-            if (!parsed.success) {
-                this.replyError(correlationId, 'INVALID_PAYLOAD', parsed.error.message);
-                return;
-            }
-            data = parsed.data;
-        }
 
         this.inFlight++;
         try {
-            const result = await entry.handler(data);
+            const parsed = entry.schema?.safeParse(data);
+            if (parsed && !parsed.success) {
+                this.replyError(correlationId, 'INVALID_PAYLOAD', parsed.error.message);
+                return;
+            }
+            const result = await entry.handler(parsed ? parsed.data : data);
             if (!this.isClosed) {
                 this.sendFrame(
                     encodeFrame(
@@ -351,8 +346,8 @@ export class Channel {
             );
         let frame: Uint8Array;
         try {
-            // The envelope requires a non-empty message.
-            frame = encode(message || code);
+            // The envelope requires a non-empty string, but any value can end up in error.message.
+            frame = encode(String(message || code));
         } catch {
             frame = encode('Error message exceeds the frame size limit');
         }
