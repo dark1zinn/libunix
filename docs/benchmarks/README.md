@@ -15,9 +15,21 @@ Performance baselines for **libunix**, measured with [hyperfine](https://github.
 
 Raw JSON exports are written to `test/bench/results/` (gitignored).
 
+## Current baseline
+
+- libunix 0.2.1, Bun 1.5.0, hyperfine 2.0.0
+- AMD Ryzen 5 5500U (12 threads), Linux, `performance` governor
+
+**Reading the tables:** compare the wall times. `Change` and `Factor` are relative to the first row of the table, which is usually a different workload or iteration count, so they do not say that something got faster or slower. Every time includes starting Bun.
+
+**Older baselines in git history are not directly comparable:**
+
+- They were recorded under different conditions. The code of the first baseline takes 429 ms for 10,000 request round trips in this setup, not the 354 ms recorded then. In the same run, 0.1.3 takes 456 ms and 0.2.1 takes 459 ms.
+- Up to 0.1.3, the Bun adapter dropped messages when the socket was full. `emit-throughput` looked faster because most of its messages never arrived.
+
 ## Regenerate
 
-Requires `hyperfine` from the Nix dev shell (`direnv reload` after flake changes).
+Requires `hyperfine` from the Nix dev shell (`direnv reload` after flake changes). Close other busy programs first, and update "Current baseline" above.
 
 ```bash
 bun run bench              # summary + all parameter scans (bun + node IPC/e2e)

@@ -1,11 +1,11 @@
-| Command | Mean [ms] | Min [ms] | Max [ms] | Relative |
-|:---|---:|---:|---:|---:|
-| `bun /home/dark1zin/repos/1-Projects/libunix/test/bench/workloads/request-roundtrip.ts 1000` | 78.8 ± 4.4 | 74.8 | 98.6 | 1.92 ± 0.18 |
-| `bun /home/dark1zin/repos/1-Projects/libunix/test/bench/workloads/concurrent-requests.ts 1000` | 68.1 ± 2.6 | 64.0 | 74.3 | 1.66 ± 0.14 |
-| `bun /home/dark1zin/repos/1-Projects/libunix/test/bench/workloads/emit-throughput.ts 1000` | 41.1 ± 3.0 | 34.4 | 46.7 | 1.00 |
-| `bun /home/dark1zin/repos/1-Projects/libunix/test/bench/workloads/request-roundtrip.ts 5000` | 194.0 ± 8.8 | 184.0 | 221.6 | 4.72 ± 0.41 |
-| `bun /home/dark1zin/repos/1-Projects/libunix/test/bench/workloads/concurrent-requests.ts 5000` | 152.3 ± 12.4 | 139.2 | 189.4 | 3.70 ± 0.41 |
-| `bun /home/dark1zin/repos/1-Projects/libunix/test/bench/workloads/emit-throughput.ts 5000` | 53.8 ± 4.9 | 43.8 | 77.3 | 1.31 ± 0.15 |
-| `bun /home/dark1zin/repos/1-Projects/libunix/test/bench/workloads/request-roundtrip.ts 10000` | 353.8 ± 17.4 | 336.7 | 387.2 | 8.60 ± 0.76 |
-| `bun /home/dark1zin/repos/1-Projects/libunix/test/bench/workloads/concurrent-requests.ts 10000` | 255.2 ± 17.1 | 237.2 | 299.3 | 6.21 ± 0.62 |
-| `bun /home/dark1zin/repos/1-Projects/libunix/test/bench/workloads/emit-throughput.ts 10000` | 70.1 ± 6.6 | 63.5 | 91.6 | 1.70 ± 0.20 |
+| Command | Mean Wall Time [ms] | Change | Factor |
+|:---|---:|---:|:---|
+| `bun test/bench/workloads/request-roundtrip.ts 1000` | 81.5 ± 5.3 |  |  |
+| `bun test/bench/workloads/concurrent-requests.ts 1000` | 53.1 ± 1.9 | -34.8% | (1.5x faster) |
+| `bun test/bench/workloads/emit-throughput.ts 1000` | 36.7 ± 2.8 | -55.0% | (2.2x faster) |
+| `bun test/bench/workloads/request-roundtrip.ts 5000` | 252.8 ± 5.3 | +210.2% | (3.1x slower) |
+| `bun test/bench/workloads/concurrent-requests.ts 5000` | 138.9 ± 3.2 | +70.4% | (1.7x slower) |
+| `bun test/bench/workloads/emit-throughput.ts 5000` | 64.9 ± 2.3 | -20.4% |  |
+| `bun test/bench/workloads/request-roundtrip.ts 10000` | 465.0 ± 5.3 | +470.6% | (5.7x slower) |
+| `bun test/bench/workloads/concurrent-requests.ts 10000` | 247.8 ± 6.9 | +204.0% | (3.0x slower) |
+| `bun test/bench/workloads/emit-throughput.ts 10000` | 103.6 ± 3.8 | +27.1% |  |
