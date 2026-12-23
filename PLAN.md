@@ -63,6 +63,7 @@ Every frame transmitted across the socket must conform to the following byte all
 - `0x02` (`REQUEST`): Bi-directional message requiring an explicit matching response.
 - `0x03` (`RESPONSE_SUCCESS`): A positive reply matching an open `REQUEST`.
 - `0x04` (`RESPONSE_ERROR`): A failure reply matching an open `REQUEST`.
+- Any other value: **drop the connection**; do not skip the frame. The stream may be corrupt, so no later frame is processed either.
 
 3. **Correlation ID (bytes 5–20 of the length-delimited body):** A **16-byte opaque binary slot** (not a variable-length string). For `EVENT_EMIT`, all 16 bytes must be `0x00`. For `REQUEST` / `RESPONSE_*`, the client generates 16 unique bytes per in-flight request; responses must echo the initiating request’s bytes exactly. v1 generator: 8-byte big-endian `uint64` (timestamp ms) + 8-byte big-endian `uint64` (monotonic counter). Do not use UTF-8 UUID text unless it is exactly 16 bytes when encoded.
 4. **Payload (bytes 21+ of the full on-wire frame):** The variable tail of the length-delimited body: UTF-8 JSON application envelope (§2.4) in v1. The framing layer treats payload as opaque bytes; only the envelope decoder interprets JSON.
@@ -322,6 +323,12 @@ Concurrent `write()` calls on one stream interleave bytes and corrupt frames. Ev
 - A single in-flight write drains the queue; when complete, start the next chunk.
 - All `emit` / `request` / response encoding paths go through the queue, never raw adapter `write` from multiple call sites without serialization.
 - Backpressure: bytes the socket does not accept stay queued, and sending resumes on the socket's `drain` event. Closing flushes the queue first, for at most one second. A connection with more than `maxQueuedBytes` (default 64 MiB) unsent is closed with `QUEUE_FULL`.
+
+#### Detecting lost peers
+
+A connection counts as lost when the OS or runtime reports it closed or failed. Pending requests then reject with `CONNECTION_LOST` at once, on both sides.
+
+There is **no heartbeat**: a peer that freezes while its socket stays open is not detected, except by `maxQueuedBytes` once enough unsent data piles up. Applications that need to notice this send a `request()` with a short timeout at intervals and close the connection when it fails.
 
 ### 4.5 Client Pending Request Registry
 
