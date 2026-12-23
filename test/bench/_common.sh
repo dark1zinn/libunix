@@ -4,7 +4,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 RESULTS_DIR="$ROOT/test/bench/results"
 DOCS_DIR="$ROOT/docs/benchmarks"
-WORKLOADS="$ROOT/test/bench/workloads"
+# Relative, so that the reports do not contain local paths.
+WORKLOADS="test/bench/workloads"
+cd "$ROOT"
 
 mkdir -p "$RESULTS_DIR" "$DOCS_DIR"
 
