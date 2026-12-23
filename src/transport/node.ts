@@ -129,8 +129,9 @@ export class NodeTransportAdapter implements TransportAdapter {
         );
     }
 
-    write(socket: TransportSocket, data: Uint8Array): void {
+    write(socket: TransportSocket, data: Uint8Array): number {
         this.outbound.enqueue(socket, data);
+        return (socket as NodeSocketHandle).native.writableLength;
     }
 
     close(socket: TransportSocket): Promise<void> {

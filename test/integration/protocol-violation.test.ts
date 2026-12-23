@@ -78,6 +78,7 @@ describe.each(ADAPTERS)('protocol violations (%s)', (adapter) => {
         await server.close();
 
         await expect(Server.create({ id, adapter, maxFrameBytes: 10 })).rejects.toThrow(RangeError);
+        await expect(Server.create({ id, adapter, maxQueuedBytes: 0 })).rejects.toThrow(RangeError);
         await expect(Client.connect({ id, adapter, maxFrameBytes: 10 })).rejects.toThrow(
             RangeError,
         );

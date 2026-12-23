@@ -2,6 +2,8 @@ import type { TransportSocket } from './adapter.ts';
 
 type QueueState = {
     pending: Uint8Array[];
+    /** Total length of `pending`. */
+    bytes: number;
     draining: boolean;
     /** The socket accepted less than it was given; wait for `resume()`. */
     blocked: boolean;
@@ -22,6 +24,7 @@ export class SendQueue {
     enqueue(socket: TransportSocket, data: Uint8Array): void {
         const state = this.getOrCreateState(socket.handleId);
         state.pending.push(data);
+        state.bytes += data.length;
         if (!state.blocked) {
             this.drain(socket, state);
         }
@@ -56,6 +59,7 @@ export class SendQueue {
         const state = this.states.get(socket.handleId);
         if (state) {
             state.pending.length = 0;
+            state.bytes = 0;
             this.finish(socket, state);
         }
     }
@@ -64,10 +68,14 @@ export class SendQueue {
         return this.states.get(socket.handleId)?.pending.length ?? 0;
     }
 
+    queuedBytes(socket: TransportSocket): number {
+        return this.states.get(socket.handleId)?.bytes ?? 0;
+    }
+
     private getOrCreateState(handleId: string): QueueState {
         let state = this.states.get(handleId);
         if (!state) {
-            state = { pending: [], draining: false, blocked: false, onFlushed: [] };
+            state = { pending: [], bytes: 0, draining: false, blocked: false, onFlushed: [] };
             this.states.set(handleId, state);
         }
         return state;
@@ -85,12 +93,14 @@ export class SendQueue {
             if (written < next.length) {
                 if (written > 0) {
                     state.pending[0] = next.subarray(written);
+                    state.bytes -= written;
                 }
                 state.blocked = true;
                 state.draining = false;
                 return;
             }
             state.pending.shift();
+            state.bytes -= next.length;
         }
 
         state.draining = false;

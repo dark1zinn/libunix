@@ -1,6 +1,5 @@
 import { chmodSync, existsSync, unlinkSync } from 'node:fs';
-import { encodeEmitFrame } from '../connection/channel.ts';
-import { assertMaxFrameBytes } from '../protocol/frame.ts';
+import { assertChannelLimits, encodeEmitFrame } from '../connection/channel.ts';
 import type {
     TransportAdapter,
     TransportListenHandle,
@@ -48,7 +47,7 @@ export class Server<
     static async create<In extends Events = Events, Out extends Events = Events>(
         options: ServerOptions,
     ): Promise<Server<In, Out>> {
-        assertMaxFrameBytes(options.maxFrameBytes);
+        assertChannelLimits(options);
         const transport = createTransportAdapter(options.adapter);
         const socketPath = resolveSocketPath(options.id);
         assertSocketPathLength(socketPath, transport.maxPathBytes);

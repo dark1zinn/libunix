@@ -155,7 +155,7 @@ By default libunix closes its servers and clients on SIGINT and SIGTERM. The sig
 
 One message can be up to 1 MiB; `maxFrameBytes` lowers that. Sending a larger one rejects. Receiving a larger one, or data that is not valid libunix traffic, closes the connection.
 
-`emit()` and `broadcast()` resolve once a message is queued, and the queue has no size limit. If a connected peer stops reading, messages for it pile up in the sender's memory until it reads again or the connection closes. For peers you don't control, use `request()` with a timeout as a health check and call `peer.close()` when it fails.
+`emit()` and `broadcast()` resolve once a message is queued, not once the other side has read it. If more than `maxQueuedBytes` (default 64 MiB) are waiting for one connection, that connection is closed: `disconnect` and `onDisconnect` get a `QUEUE_FULL` error, and the `emit()` that went over the limit rejects with `CONNECTION_LOST`. Other connections are not affected. The limit also applies to a burst sent without waiting for I/O, so split up very large transfers, for example with `request()`.
 
 Socket paths can be up to 107 bytes (103 on macOS). The Bun adapter on Linux has no such limit.
 

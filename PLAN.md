@@ -169,6 +169,7 @@ export interface ConnectionOptions {
     maxFrameBytes?: number; // both directions, up to MAX_FRAME_SIZE
     maxConcurrentRequests?: number;
     maxPendingRequests?: number;
+    maxQueuedBytes?: number; // §4.4
     handleSignals?: boolean | { swallow?: boolean }; // §4.2
 }
 
@@ -320,7 +321,7 @@ Concurrent `write()` calls on one stream interleave bytes and corrupt frames. Ev
 - `enqueue(socket, Uint8Array)` appends to a per-socket FIFO.
 - A single in-flight write drains the queue; when complete, start the next chunk.
 - All `emit` / `request` / response encoding paths go through the queue, never raw adapter `write` from multiple call sites without serialization.
-- Backpressure: bytes the socket does not accept stay queued, and sending resumes on the socket's `drain` event. Closing flushes the queue first, for at most one second.
+- Backpressure: bytes the socket does not accept stay queued, and sending resumes on the socket's `drain` event. Closing flushes the queue first, for at most one second. A connection with more than `maxQueuedBytes` (default 64 MiB) unsent is closed with `QUEUE_FULL`.
 
 ### 4.5 Client Pending Request Registry
 

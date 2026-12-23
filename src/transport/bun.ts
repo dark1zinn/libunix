@@ -91,8 +91,9 @@ export class BunTransportAdapter implements TransportAdapter {
         }, timeoutMs);
     }
 
-    write(socket: TransportSocket, data: Uint8Array): void {
+    write(socket: TransportSocket, data: Uint8Array): number {
         this.outbound.enqueue(socket, data);
+        return this.outbound.queuedBytes(socket);
     }
 
     async close(socket: TransportSocket): Promise<void> {

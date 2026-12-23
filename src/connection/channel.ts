@@ -9,7 +9,12 @@ import {
     type DecodeEnvelopeOptions,
     type ParsedEnvelope,
 } from '../protocol/envelope.ts';
-import { encodeFrame, zeroCorrelation, type DecodedFrame } from '../protocol/frame.ts';
+import {
+    assertMaxFrameBytes,
+    encodeFrame,
+    zeroCorrelation,
+    type DecodedFrame,
+} from '../protocol/frame.ts';
 import type { TransportAdapter, TransportSocket } from '../transport/adapter.ts';
 import type { MessageHandler, PayloadSchema, RequestHandler } from '../types.ts';
 import { correlationIdToKey, nextCorrelationId } from '../utils/correlation.ts';
@@ -22,6 +27,7 @@ import {
 import { DEFAULT_REQUEST_TIMEOUT_MS, PendingRequestRegistry } from './pending.ts';
 
 const DEFAULT_MAX_CONCURRENT_REQUESTS = 64;
+const DEFAULT_MAX_QUEUED_BYTES = 64 * 1024 * 1024;
 
 /** Event handlers of one endpoint. A client keeps its registry across reconnects. */
 export class HandlerRegistry {
@@ -33,6 +39,16 @@ export interface ChannelLimits extends DecodeEnvelopeOptions {
     maxFrameBytes?: number;
     maxConcurrentRequests?: number;
     maxPendingRequests?: number;
+    maxQueuedBytes?: number;
+}
+
+export function assertChannelLimits(limits: ChannelLimits): void {
+    assertMaxFrameBytes(limits.maxFrameBytes);
+    const { maxQueuedBytes } = limits;
+    // Negated, so that NaN fails too.
+    if (maxQueuedBytes !== undefined && !(maxQueuedBytes > 0)) {
+        throw new RangeError(`maxQueuedBytes must be a positive number, got ${maxQueuedBytes}`);
+    }
 }
 
 export interface ChannelHooks {
@@ -59,6 +75,7 @@ export class Channel {
     private readonly accumulator: StreamAccumulator;
     private readonly pending: PendingRequestRegistry;
     private readonly maxConcurrentRequests: number;
+    private readonly maxQueuedBytes: number;
     private inFlight = 0;
 
     private isClosed = false;
@@ -75,6 +92,7 @@ export class Channel {
     ) {
         this.accumulator = new StreamAccumulator(limits.maxFrameBytes);
         this.pending = new PendingRequestRegistry(limits.maxPendingRequests);
+        this.maxQueuedBytes = limits.maxQueuedBytes ?? DEFAULT_MAX_QUEUED_BYTES;
         this.maxConcurrentRequests =
             limits.maxConcurrentRequests ?? DEFAULT_MAX_CONCURRENT_REQUESTS;
     }
@@ -87,6 +105,8 @@ export class Channel {
     emit(event: string, data: unknown): void {
         this.assertOpen();
         this.sendFrame(encodeEmitFrame(event, data, this.limits.maxFrameBytes));
+        // The write may have closed the connection, for example over maxQueuedBytes.
+        this.assertOpen();
     }
 
     async request(
@@ -108,10 +128,22 @@ export class Channel {
         return response;
     }
 
-    /** Sends an encoded frame; does nothing once closed. */
+    /**
+     * Sends an encoded frame; does nothing once closed. Drops the connection if more than
+     * `maxQueuedBytes` are left unsent.
+     */
     sendFrame(frame: Uint8Array): void {
-        if (!this.isClosed) {
-            this.transport.write(this.socket, frame);
+        if (this.isClosed) {
+            return;
+        }
+        const queuedBytes = this.transport.write(this.socket, frame);
+        if (queuedBytes > this.maxQueuedBytes) {
+            this.fail(
+                new LibunixError(
+                    'QUEUE_FULL',
+                    `The other side does not keep up: ${queuedBytes} bytes unsent, maxQueuedBytes is ${this.maxQueuedBytes}`,
+                ),
+            );
         }
     }
 
@@ -185,7 +217,11 @@ export class Channel {
 
     private assertOpen(): void {
         if (this.isClosed) {
-            throw new LibunixError('CONNECTION_LOST', 'Connection is closed');
+            throw new LibunixError(
+                'CONNECTION_LOST',
+                this.closeReason?.message ?? 'Connection is closed',
+                this.closeReason && { cause: this.closeReason },
+            );
         }
     }
 

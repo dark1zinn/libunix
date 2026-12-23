@@ -89,6 +89,62 @@ describe.each(ADAPTERS)('backpressure (%s)', (adapter) => {
         await server.close();
     });
 
+    test.each([
+        ['maxQueuedBytes', { maxQueuedBytes: 4_000_000 }, 10],
+        ['the default limit', {}, 80],
+    ])('drops only the client that stops reading, at %s', async (_name, options, maxEmits) => {
+        const id = tempSocketPath();
+        const server = await Server.create({ id, adapter, ...options });
+        const connected = Promise.withResolvers<RemotePeer<Record<string, unknown>>>();
+        server.on('connection', (peer) => connected.resolve(peer));
+        const stalled = net.connect({ path: id });
+        stalled.on('error', () => {});
+        const peer = await connected.promise;
+        const healthy = await Client.connect({ id, adapter });
+        healthy.onRequest('ping', () => 'pong');
+        const dropped = Promise.withResolvers<{ id: string; error: Error | undefined }>();
+        server.on('disconnect', (p, error) => dropped.resolve({ id: p.id, error }));
+
+        const large = blob(0);
+        let failure: unknown;
+        for (let n = 0; n < maxEmits && !failure; n++) {
+            await peer.emit('blob', large).catch((error: unknown) => (failure = error));
+        }
+        expect(failure).toMatchObject({ code: 'CONNECTION_LOST', cause: { code: 'QUEUE_FULL' } });
+        expect(await dropped.promise).toMatchObject({ id: peer.id, error: { code: 'QUEUE_FULL' } });
+
+        const [survivor] = server.peers.values();
+        expect(server.peers.size).toBe(1);
+        const reply = await survivor!.request('ping', null);
+        expect(reply).toBe('pong');
+
+        stalled.destroy();
+        await healthy.disconnect();
+        await server.close();
+    });
+
+    test('a client that keeps reading may receive more than maxQueuedBytes in total', async () => {
+        const id = tempSocketPath();
+        const server = await Server.create({ id, adapter, maxQueuedBytes: 4_000_000 });
+        const connected = Promise.withResolvers<RemotePeer<Record<string, unknown>>>();
+        server.on('connection', (peer) => connected.resolve(peer));
+        const client = await Client.connect({ id, adapter });
+        let received = 0;
+        client.on('blob', () => void received++);
+        client.onRequest('sync', () => received);
+        const peer = await connected.promise;
+
+        for (let round = 1; round <= 5; round++) {
+            for (let n = 0; n < 3; n++) {
+                await peer.emit('blob', blob(n));
+            }
+            const count = await peer.request('sync', null);
+            expect(count).toBe(round * 3);
+        }
+        await client.disconnect();
+        await server.close();
+    });
+
     test('peer.close gives up on a client that never reads', async () => {
         const id = tempSocketPath();
         const server = await Server.create({ id, adapter });

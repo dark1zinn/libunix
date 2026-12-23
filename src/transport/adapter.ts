@@ -44,8 +44,11 @@ export interface TransportAdapter {
      */
     probeConnect(path: string, timeoutMs?: number): Promise<ProbeConnectResult>;
 
-    /** Queues `data`; bytes the kernel does not accept yet are sent once the socket drains. */
-    write(socket: TransportSocket, data: Uint8Array): void;
+    /**
+     * Queues `data`; bytes the kernel does not accept yet are sent once the socket drains. Returns
+     * how many bytes are still queued for the socket.
+     */
+    write(socket: TransportSocket, data: Uint8Array): number;
 
     /**
      * Sends what is still queued, then closes. Destroys the socket if the peer has not drained it

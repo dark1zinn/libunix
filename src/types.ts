@@ -26,6 +26,11 @@ export interface ConnectionOptions {
      */
     maxPendingRequests?: number;
     /**
+     * Max bytes waiting per connection for the other side to read them (default: 64 MiB). Going
+     * over it closes the connection with QUEUE_FULL. `Infinity` removes the limit.
+     */
+    maxQueuedBytes?: number;
+    /**
      * What to do on SIGINT/SIGTERM (default: `true`).
      * - `true`: close, then let the signal end the process, unless the app listens for it too.
      * - `{ swallow: true }`: close, but keep the process running.

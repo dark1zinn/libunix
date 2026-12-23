@@ -1,5 +1,4 @@
-import { Channel, HandlerRegistry } from '../connection/channel.ts';
-import { assertMaxFrameBytes } from '../protocol/frame.ts';
+import { assertChannelLimits, Channel, HandlerRegistry } from '../connection/channel.ts';
 import { createTransportAdapter } from '../server/transport-factory.ts';
 import type { TransportAdapter, TransportSocket } from '../transport/adapter.ts';
 import type {
@@ -52,7 +51,7 @@ export class Client<
     static async connect<Out extends Events = Events, In extends Events = Events>(
         options: ClientOptions<Out, In>,
     ): Promise<Client<Out, In>> {
-        assertMaxFrameBytes(options.maxFrameBytes);
+        assertChannelLimits(options);
         const transport = createTransportAdapter(options.adapter);
         const socketPath = resolveSocketPath(options.id);
         assertSocketPathLength(socketPath, transport.maxPathBytes);
